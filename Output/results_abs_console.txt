@@ -1,0 +1,148 @@
+
+==== POOLED TREATMENT EFFECT, g C / kg soil ====
+                      method     target k_sites est_gkg ci_lo ci_hi true_gkg bias_gkg covers_truth
+                    1 spline    0-10 cm      25    3.46  1.72  5.20     3.68    -0.22         TRUE
+                    1 spline   10-20 cm      25    1.06  0.50  1.62     1.01     0.05         TRUE
+                    1 spline   30-50 cm      14    0.42  0.13  0.71     0.06     0.36        FALSE
+         2 ESM (~30 cm mass) ESM ~30 cm      21    1.41  0.57  2.24     1.49    -0.08         TRUE
+ 3 bottom depth (log_bottom)    0-10 cm      30    2.01  1.09  2.93     3.68    -1.67        FALSE
+ 3 bottom depth (log_bottom)   10-20 cm      30    1.32  0.75  1.88     1.01     0.31         TRUE
+ 3 bottom depth (log_bottom)   30-50 cm      30    0.40  0.09  0.71     0.06     0.34        FALSE
+ 3b midpoint depth (log_mid)    0-10 cm      30    2.24  1.19  3.30     3.68    -1.43        FALSE
+ 3b midpoint depth (log_mid)   10-20 cm      30    1.22  0.67  1.76     1.01     0.21         TRUE
+ 3b midpoint depth (log_mid)   30-50 cm      30    0.30  0.00  0.59     0.06     0.24         TRUE
+
+==== MEAN SOC (g C / kg soil) in the sites each method used ====
+     target   method k_sites control_gkg treatment_gkg
+    0-10 cm 1 spline      25        21.4          25.1
+   10-20 cm 1 spline      25        15.7          17.2
+   30-50 cm 1 spline      14         7.2           7.7
+ ESM ~30 cm    2 ESM      21        16.6          18.5
+
+==== METHOD 1: does the effect differ among layers? ====
+
+Multivariate Meta-Analysis Model (k = 64; method: REML)
+
+Variance Components:
+
+            estim    sqrt  nlvls  fixed            factor 
+sigma^2.1  0.4901  0.7001     17     no          study_id 
+sigma^2.2  0.0000  0.0001     25     no  study_id/site_id 
+
+Test for Residual Heterogeneity:
+QE(df = 61) = 82.1867, p-val = 0.0366
+
+Number of estimates:   64
+Number of clusters:    17
+Estimates per cluster: 2-6 (mean: 3.76, median: 3)
+
+Test of Moderators (coefficients 2:3):¹
+F(df1 = 2, df2 = 7.41) = 5.0187, p-val = 0.0419
+
+Model Results:
+
+               estimate      se¹     tval¹     df¹    pval¹    ci.lb¹    ci.ub¹     
+intrcpt          2.9628  0.7674    3.8607    9.85   0.0032    1.2492    4.6764   ** 
+layer10-20 cm   -1.6990  0.5915   -2.8722    7.74   0.0215   -3.0712   -0.3268    * 
+layer30-50 cm   -2.6122  0.7787   -3.3545   10.24   0.0071   -4.3418   -0.8826   ** 
+
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+1) results based on cluster-robust inference (var-cov estimator: CR2,
+   approx t/F-tests and confidence intervals, df: Satterthwaite approx)
+
+
+==== METHOD 1: site-level accuracy by increment scheme (g C / kg) ====
+ scheme    layer n bias_gkg rmse_gkg
+      A  0-10 cm 6     0.16     3.55
+      A 10-20 cm 6     0.81     1.30
+      B  0-10 cm 5     0.51     4.72
+      B 10-20 cm 5     0.72     1.09
+      B 30-50 cm 5     0.44     1.68
+      C  0-10 cm 5     0.74     1.61
+      C 10-20 cm 5     0.01     1.16
+      C 30-50 cm 5     0.72     1.32
+      E  0-10 cm 4    -1.46     2.53
+      E 10-20 cm 4     0.36     1.16
+      E 30-50 cm 4     0.13     0.55
+      F  0-10 cm 5    -0.70     1.26
+      F 10-20 cm 5     0.07     0.55
+
+==== METHOD 2: site-level ESM accuracy (g C / kg) ====
+   n bias_gkg rmse_gkg
+1 21      0.4     1.29
+
+==== METHOD 3: functional form (ML) ====
+      model      AIC      dAIC
+       null 381.9270 31.812777
+     bottom 365.7444 15.630203
+ log_bottom 353.1284  3.014146
+        mid 363.6942 13.580005
+    log_mid 350.1142  0.000000
+
+==== METHOD 3: bottom-depth model ( log_bottom ) ====
+
+Multivariate Meta-Analysis Model (k = 85; method: REML)
+
+Variance Components:
+
+            estim    sqrt  nlvls  fixed            factor 
+sigma^2.1  0.0802  0.2832     20     no          study_id 
+sigma^2.2  0.0000  0.0001     30     no  study_id/site_id 
+
+Test for Residual Heterogeneity:
+QE(df = 83) = 107.7383, p-val = 0.0353
+
+Number of estimates:   85
+Number of clusters:    20
+Estimates per cluster: 1-10 (mean: 4.25, median: 3)
+
+Test of Moderators (coefficient 2):¹
+F(df1 = 1, df2 = 8.97) = 14.9184, p-val = 0.0039
+
+Model Results:
+
+            estimate      se¹     tval¹     df¹    pval¹    ci.lb¹    ci.ub¹     
+intrcpt       4.3078  1.0054    4.2845   11.06   0.0013    2.0963    6.5193   ** 
+log_bottom   -0.9990  0.2586   -3.8624    8.97   0.0039   -1.5844   -0.4135   ** 
+
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+1) results based on cluster-robust inference (var-cov estimator: CR2,
+   approx t/F-tests and confidence intervals, df: Satterthwaite approx)
+
+
+==== METHOD 3b: midpoint model ( log_mid ) ====
+
+Multivariate Meta-Analysis Model (k = 85; method: REML)
+
+Variance Components:
+
+            estim    sqrt  nlvls  fixed            factor 
+sigma^2.1  0.0661  0.2570     20     no          study_id 
+sigma^2.2  0.0000  0.0001     30     no  study_id/site_id 
+
+Test for Residual Heterogeneity:
+QE(df = 83) = 104.5443, p-val = 0.0552
+
+Number of estimates:   85
+Number of clusters:    20
+Estimates per cluster: 1-10 (mean: 4.25, median: 3)
+
+Test of Moderators (coefficient 2):¹
+F(df1 = 1, df2 = 10.26) = 16.6429, p-val = 0.0021
+
+Model Results:
+
+         estimate      se¹     tval¹     df¹    pval¹    ci.lb¹    ci.ub¹      
+intrcpt    3.7507  0.8432    4.4481   11.46   0.0009    1.9038    5.5975   *** 
+log_mid   -0.9363  0.2295   -4.0796   10.26   0.0021   -1.4460   -0.4267    ** 
+
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+1) results based on cluster-robust inference (var-cov estimator: CR2,
+   approx t/F-tests and confidence intervals, df: Satterthwaite approx)
+

@@ -1,0 +1,2017 @@
+---
+title: "Meta-analysis critique"
+author: "Alison E. King"
+date: "2026-11-16"
+output: html_document
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ggplot2)
+library(dplyr)
+library(lme4)
+library(lmerTest)
+library(tidyr)
+library(stringr)
+library(readxl)
+library(cowplot)
+library(patchwork)
+library(metafor)
+library(grid)
+library(hexbin)
+library(flextable)
+library(tibble)
+
+# ── File paths ────────────────────────────────────────────────────────────────
+base_dir  <- ""
+knitr::opts_knit$set(root.dir = base_dir)
+
+fig_main  <- file.path(base_dir, "figures", "main") #point this somewhere, otherwise ggsaves will error
+fig_supp  <- file.path(base_dir, "figures", "supplemental")
+fig_arch  <- file.path(base_dir, "figures", "archived")
+data_dir  <- file.path(base_dir, "data and code")
+```
+
+#PART 1: many meta-analyses 
+```{r web_of_science}
+
+df.w <- read_excel("soil_meta_web_of_sci.xlsx", 
+    sheet = "combined")
+
+#search last updated: 7 September 2026
+df.w <- subset(df.w, publication_years != "2027")
+
+primary_max <- max(df.w$soil, na.rm = TRUE)
+scale_factor <- (primary_max * 0.7) / max(df.w$soil_meta, na.rm = TRUE)
+
+fig.pub.n <- ggplot(df.w, aes(x = as.numeric(publication_years))) +
+  geom_smooth(aes(y = soil, color = "All soil papers"),
+              method = "loess", span = 0.5, se = FALSE, linewidth = 0.8) +
+  geom_point(aes(y = soil, color = "All soil papers"),
+             size = 1, shape = 1, stroke = 1) +
+  geom_smooth(aes(y = soil_meta * scale_factor, color = "Soil meta-analyses"),
+              method = "loess", span = 0.5, se = FALSE, linewidth = 0.8) +
+  geom_point(aes(y = soil_meta * scale_factor, color = "Soil meta-analyses"),
+             size = 1, shape = 1, stroke = 1) +
+  scale_y_continuous(
+    name   = "Total soil publications",
+    limits = c(0, NA),
+    expand = expansion(mult = c(0, 0.08)),
+    sec.axis = sec_axis(~ . / scale_factor, name = "Soil meta-analyses")
+  ) +
+  scale_x_continuous(breaks = seq(1900, 2025, by = 25)) +
+  scale_color_manual(
+    values = c("All soil papers"    = "#0072B2",
+               "Soil meta-analyses" = "#E69F00")
+  ) +
+  labs(x = "Publication year", color = NULL) +
+  theme_bw() +
+  theme(
+    panel.grid.minor        = element_blank(),
+    panel.grid.major        = element_blank(),
+    axis.text               = element_text(size = 11),
+    axis.title              = element_text(size = 14),
+    axis.title.y.left       = element_text(color = "#0072B2"),
+    axis.text.y.left        = element_text(color = "#0072B2"),
+    axis.title.y.right      = element_text(color = "#E69F00"),
+    axis.text.y.right       = element_text(color = "#E69F00"),
+    legend.position         = c(0.5, 0.85),
+    legend.background       = element_rect(fill = "white", color = NA),
+    legend.key              = element_rect(fill = "white")
+  )
+
+fig.pub.n
+
+ggsave(
+  file.path(fig_main, "fig1_pub_trend.tiff"),,
+  plot   = fig.pub.n,
+  width  = 4,
+  height = 4,
+  dpi    = 600
+)
+
+
+
+```
+
+#PART 2: why response ratios are misleading - synthetic data
+```{r synthetic_data_two_contrasting_soil_pools}
+
+# ── Colors + shape/size scales ────────────────────────────────────────────────
+col_large   <- "#0072B2"
+col_small   <- "#E69F00"
+pool_colors <- c("Large pool" = col_large, "Small pool" = col_small)
+shape_vals  <- c("Control" = 22, "Treatment" = 24)
+size_vals   <- c("Control" = 5,  "Treatment" = 4)
+
+# ── Data ──────────────────────────────────────────────────────────────────────
+syn_pools <- tibble(
+  Pool      = factor(c("Large pool", "Small pool"),
+                     levels = c("Small pool", "Large pool")),
+  Control   = c(20, 10),
+  Treatment = c(23, 13)
+) %>%
+  mutate(
+    Absolute_change = Treatment - Control,
+    Percent_change  = 100 * (Treatment - Control) / Control
+  )
+
+syn_long <- syn_pools %>%
+  dplyr::select(Pool, Control, Treatment) %>%
+  pivot_longer(c(Control, Treatment),
+               names_to  = "Condition",
+               values_to = "Value") %>%
+  mutate(
+    Condition = factor(Condition, levels = c("Control", "Treatment")),
+    x         = ifelse(Condition == "Control", 0, 1)
+  )
+
+syn_coef <- syn_pools %>% mutate(estimate = 3)
+
+# ── Shared theme ──────────────────────────────────────────────────────────────
+theme_fig <- theme_bw() +
+  theme(
+    panel.grid.minor = element_blank(),
+    panel.grid.major = element_blank(),
+    axis.text        = element_text(size = 11),
+    axis.title       = element_text(size = 12),
+    legend.position  = "none"
+  )
+
+# ── Panel A: pool size, control vs treatment ──────────────────────────────────
+pA <- ggplot(syn_long, aes(x = Value, y = Pool,
+                            fill = Pool, shape = Condition, size = Condition)) +
+  geom_line(aes(group = Pool, color = Pool), linewidth = 1) +
+  geom_point(color = "black") +
+  scale_fill_manual(values = pool_colors, guide = "none") +
+  scale_color_manual(values = pool_colors, guide = "none") +
+  scale_shape_manual(values = shape_vals, name = NULL) +
+  scale_size_manual(values = size_vals,   guide = "none") +
+  scale_x_continuous(limits = c(-1, 30)) +
+  labs(x = "Pool size (units)", y = NULL) +
+  theme_fig +
+  theme(legend.position = c(0.25, 0.78),
+        legend.background = element_blank(),
+        legend.key        = element_blank())
+
+pA_titled <- pA + ggtitle(" ") +   # blank title to match spacing
+  theme(plot.title = element_text(size = 11))
+
+# ── Panel B: percent change ───────────────────────────────────────────────────
+pB <- ggplot(syn_pools, aes(x = Percent_change, y = Pool, fill = Pool)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_point(size = 4, shape = 21, color = "black") +
+  scale_fill_manual(values = pool_colors) +
+  scale_x_continuous(limits = c(-2, 40)) +
+  labs(x = "Percent change (%)", y = NULL) +
+  theme_fig
+
+# ── Panel C: mixed model visualization ───────────────────────────────────────
+pC <- ggplot(syn_long, aes(x = x, y = Value,
+                            fill = Pool, shape = Condition, size = Condition)) +
+  geom_line(aes(group = Pool, color = Pool), linewidth = 1) +
+  geom_point(color = "black") +
+  scale_fill_manual(values = pool_colors,  guide = "none") +
+  scale_color_manual(values = pool_colors, guide = "none") +
+  scale_shape_manual(values = shape_vals, name = NULL) +
+  scale_size_manual(values = size_vals,   guide = "none") +
+  scale_x_continuous(breaks = c(0, 1),
+                     labels = c("Control", "Treatment"),
+                     limits = c(-0.3, 1.3)) +
+  scale_y_continuous(limits = c(0, 30)) +
+  labs(x = "Condition", y = "Pool size\n(units)") +
+  theme_fig +
+  theme(legend.position = "none", 
+        axis.title.y = element_text(angle = 0, hjust = 0.5, vjust = 0.5))
+
+
+# ── Add method labels as plot titles ──────────────────────────────────────────
+title_theme <- theme(
+  plot.title = element_text(face = "bold", size = 11, hjust = 0.5)
+)
+
+#pB_titled <- pB + ggtitle("Response ratio") + title_theme
+
+#pD_titled <- pD +
+#  ggtitle("Absolute units") +
+#  labs(x = "Absolute change (units)", y = NULL) +
+#  title_theme
+
+pB_titled <- pB + ggtitle("Response ratio") + title_theme +
+  theme(axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+
+pD_titled <- pD + ggtitle("Absolute units") +
+  labs(x = "Absolute change (units)", y = NULL) +
+  title_theme +
+  theme(axis.text.y = element_blank(),
+        axis.ticks.y = element_blank())
+
+# ── Assemble: three horizontal panels ────────────────────────────────────────
+fig_syn2 <- plot_grid(
+  pA_titled, pB_titled, pD_titled,
+  nrow       = 1,
+  labels     = c("A", "B", "C"),
+  label_size = 12,
+  rel_widths = c(1.2, 1, 1)
+)
+
+fig_syn2
+
+ggsave(file.path(fig_main, "fig2_syn.tiff"),
+       plot = fig_syn2, width = 10, height = 3.8, dpi = 600)
+
+```
+
+#PART 3: Rocci et al 2021 STOTEN
+```{r rocci_2021_stoten_data_cleaning}
+
+df.r <- read.csv(file.path(data_dir, "data", "Rocci et al 2021 STOTEN", "Roccietal_GC-SOM-MA_data.csv"))
+
+#cleaning up
+df.r <- df.r %>%
+  mutate(Biome_Spec = str_squish(Biome_Spec),          # removes extra/trailing spaces
+         Biome_Spec = na_if(Biome_Spec, ""),           # blank → NA
+         Biome_Spec = recode(Biome_Spec,
+           "convential tillage"       = "conventional tillage",
+           "confierous"               = "coniferous",
+           "partial resdue retention" = "partial residue retention"
+         ))
+
+#making sure that text entries that should be identical for pair_id construction later are, in fact, identical
+df.r <- df.r %>%
+  mutate(
+    Dom_Veg = str_squish(Dom_Veg),
+    Dom_Veg = na_if(Dom_Veg, ""),
+    Dom_Veg = recode(Dom_Veg, "Corn" = "corn")
+  )
+
+#recreate Figure 2, top panel only 
+
+#in Rocci et al, "Soil_Depth" refers to the LENGTH of the sampling increment; a 100 to 120cm soil sample woul have Soil_Depth == 20; creating depth_upper and depth_lower from 'Depth_decriptor' 
+
+
+# ── Summary of N-rate observations by reporting unit and BD availability ──────
+df_n_summary <- df.r %>%
+  filter(grepl("N", GC_factor, ignore.case = TRUE)) %>%
+  mutate(
+    unit_category = case_when(
+      grepl("g/kg|mg/kg|gC/kg", Response_units, ignore.case = TRUE) ~ "Concentration",
+      grepl("Mg/ha|g/m2|kg/ha|MgC/ha", Response_units, ignore.case = TRUE) ~ "Stock",
+      TRUE ~ "Other"
+    ),
+    has_BD = !is.na(Soil_Bd)
+  ) %>%
+  group_by(unit_category) %>%
+  summarise(
+    n_obs        = n(),
+    n_with_BD    = sum(has_BD),
+    pct_with_BD  = round(100 * mean(has_BD), 1),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n_obs))
+
+df_n_summary
+
+# ── Also print total N observations and unique units for sanity check ─────────
+df.r %>%
+  filter(grepl("N", GC_factor, ignore.case = TRUE)) %>%
+  count(Response_units, sort = TRUE)
+
+#filtering to gC/kg soil
+
+# ── 1. Filter to N fertilization  ────────────────────
+df_n <- df.r %>% filter(grepl("N", GC_factor, ignore.case = TRUE)) %>% 
+  filter(Response_units =="gC/kg soil") %>%
+  mutate(
+    depth_upper = as.numeric(sub(" to .*", "", Depth_decriptor)),
+    depth_lower = as.numeric(sub(".* to ", "", Depth_decriptor)),
+    depth_inc   = depth_lower - depth_upper
+  ) 
+
+#for ID == 163 (Yanni et al 2016), they report just a bunch of individual soils. Here I append a unique number to their Soil_Type, which is otherwise identical for all soils, so Soil_Type can be used to distinguish them:
+df_n <- df_n %>%
+   mutate(
+    Soil_Type = if_else(
+      ID == 163,
+      paste0(Soil_Type, "_", row_number()),
+      Soil_Type
+    )
+  )
+
+#for  ID == 138, there are two soil types distinguished only by texture; creating the distinguishing Soil_Type here (same general logic as for ID == 163)
+df_n <- df_n %>%
+  mutate(
+    Soil_Type = case_when(
+      ID == 138 & Per_sand == 72.80 ~ paste0(Soil_Type, "_1"),
+      ID == 138 & Per_sand == 61.50 ~ paste0(Soil_Type, "_2"),
+      TRUE ~ Soil_Type
+    )
+  )
+
+#and finally, for ID == 218, there are very subtly different observations for the N+eCO2, as noted in the 'LQ_CN' column; here I append to the GC_factor 
+df_n <- df_n %>%
+group_by(ID, GC_factor) %>%
+  mutate(
+    GC_factor = if_else(
+      ID == 218 & GC_factor == "N+eCO2",
+      paste0(GC_factor, "_", row_number()),
+      GC_factor
+    )
+  ) %>%
+  ungroup()
+
+# ── 1. Pair ID and Experiment ID ──────────────────────────────────────────────────────────
+df_n <- df_n %>%
+  mutate(pair_id = paste(ID, GC_factor, State_Region, Soil_Type, Biome_Spec, Dom_Veg, N_Type, N_rate_total, N_rate_by.year, Exp_Length,  sep = "_"), #this is for calculation of C concentration within a profile
+         exp_id = paste(ID, Soil_Type)) # this is for use as random effect 
+
+# ── 2. Layer classification ───────────────────────────────────────────────────
+df_n <- df_n %>%
+  mutate(
+    layer = case_when(
+      depth_upper < 30 & depth_lower <= 30 ~ "topsoil",
+      depth_upper >= 30                    ~ "subsoil",
+      TRUE                                 ~ "discard"   # straddles 30 cm
+    )
+  )
+
+# ── 3. Overlap detection ──────────────────────────────────────────────────────
+has_overlap <- function(u, l) {
+  n <- length(u)
+  if (n <= 1) return(FALSE)
+  for (i in 1:(n - 1)) {
+    for (j in (i + 1):n) {
+      if (u[i] < l[j] && u[j] < l[i]) return(TRUE)
+    }
+  }
+  FALSE
+}
+
+overlap_groups <- df_n %>%
+  filter(layer != "discard") %>%
+  group_by(pair_id, layer) %>%
+  summarise(overlapping = has_overlap(depth_upper, depth_lower), .groups = "drop") %>%
+  filter(overlapping)
+
+# ── 4. Flag, print, exclude ───────────────────────────────────────────────────
+df_n <- df_n %>%
+  mutate(
+    overlap_flag = paste(pair_id, layer) %in% paste(overlap_groups$pair_id, overlap_groups$layer)
+  )
+
+flagged_rows <- df_n %>%
+  filter(overlap_flag) %>%
+  dplyr::select(pair_id, layer, Depth_decriptor, depth_upper, depth_lower)
+
+print(flagged_rows)
+cat(sprintf("\n%d rows flagged in %d group\u00d7layer combinations\n",
+            nrow(flagged_rows), nrow(overlap_groups)))
+
+# ── 5. Clean dataset ──────────────────────────────────────────────────────────
+df_clean <- df_n %>%
+  filter(layer != "discard", !overlap_flag)
+#excluded observaitons are: 0-50cm, and 20-40cm
+
+
+# ── Weighted mean helper ───────────────────────────────────────────────────────
+wt_mean <- function(x, w) {
+  keep <- is.finite(x) & is.finite(w)
+  if (sum(keep) == 0) return(NA_real_)
+  sum(x[keep] * w[keep]) / sum(w[keep])
+}
+
+# ── Depth-weighted averages ────────────────────────────────────────────────────
+df_avg <- df_clean %>%
+  group_by(pair_id, layer) %>%
+  summarise(
+    ID             = first(ID),
+    exp_id         = first(exp_id),
+    N_Type         = first(N_Type),
+    N_rate_total   = first(N_rate_total),
+    N_rate_by.year = first(N_rate_by.year),
+    Biome_Spec     = first(Biome_Spec),
+    Dom_Veg        = first(Dom_Veg),
+    Total_trt_final   = wt_mean(Total_trt_final,   depth_inc),
+    Total_cntrl_final = wt_mean(Total_cntrl_final,  depth_inc),
+    MAOM_trt_final    = wt_mean(MAOM_trt_final,    depth_inc),
+    MAOM_cntrl_final  = wt_mean(MAOM_cntrl_final,   depth_inc),
+    POM_trt_final     = wt_mean(POM_trt_final,     depth_inc),
+    POM_cntrl_final   = wt_mean(POM_cntrl_final,    depth_inc),
+    n_depths       = n(),
+    max_depth      = max(depth_lower),
+    Total_trt_err_final   = wt_mean(Total_trt_err_final,   depth_inc),
+    Total_cntrl_err_final = wt_mean(Total_cntrl_err_final, depth_inc),
+    Total_trt_N           = first(Total_trt_N),
+    Total_cntrl_N         = first(Total_cntrl_N),
+    MAOM_trt_err_final    = wt_mean(MAOM_trt_err_final,    depth_inc),
+    MAOM_cntrl_err_final  = wt_mean(MAOM_cntrl_err_final,  depth_inc),
+    MAOM_trt_N            = first(MAOM_trt_N),
+    MAOM_cntrl_N          = first(MAOM_cntrl_N),
+    POM_trt_err_final     = wt_mean(POM_trt_err_final,     depth_inc),
+    POM_cntrl_err_final   = wt_mean(POM_cntrl_err_final,   depth_inc),
+    POM_trt_N             = first(POM_trt_N),
+    POM_cntrl_N           = first(POM_cntrl_N),
+    .groups = "drop"
+  )
+
+ggplot(df_avg, aes(ID, max_depth, color = layer)) + geom_point() + geom_hline(yintercept = 30)
+
+# ── 1. Reshape helper ─────────────────────────────────────────────────────────
+reshape_pool <- function(dat, trt_col, ctrl_col) {
+  dat %>%
+    filter(
+      is.finite(.data[[trt_col]]),
+      is.finite(.data[[ctrl_col]]),
+      is.finite(max_depth_c),
+      .data[[trt_col]] > 0,
+      .data[[ctrl_col]] > 0
+    ) %>%
+    dplyr::select(ID, pair_id, exp_id, max_depth_c, all_of(c(trt_col, ctrl_col))) %>%
+    pivot_longer(
+      cols     = all_of(c(trt_col, ctrl_col)),
+      names_to = "arm", values_to = "value"
+    ) %>%
+    mutate(condition = ifelse(arm == trt_col, 1L, 0L))
+}
+
+# ── 2. Filter to topsoil and center depth ────────────────────────────────────
+df_top     <- df_avg %>% filter(layer == "topsoil")
+depth_mean <- mean(df_top$max_depth, na.rm = TRUE)
+df_top     <- df_top %>% mutate(max_depth_c = max_depth - depth_mean)
+
+# How many unique studies per pool after cleaning?
+reshape_pool(df_top, "Total_trt_final", "Total_cntrl_final") %>% 
+  summarise(n_studies = n_distinct(ID), n_pairs = n_distinct(pair_id))
+
+reshape_pool(df_top, "MAOM_trt_final", "MAOM_cntrl_final") %>% 
+  summarise(n_studies = n_distinct(ID), n_pairs = n_distinct(pair_id))
+
+reshape_pool(df_top, "POM_trt_final", "POM_cntrl_final") %>% 
+  summarise(n_studies = n_distinct(ID), n_pairs = n_distinct(pair_id))
+
+```
+
+```{r rocci_2021_stoten_response_ratio}
+
+fit_pool_lrr <- function(dat, m_trt, sd_trt, n_trt, m_ctrl, sd_ctrl, n_ctrl) {
+  d <- dat %>%
+    filter(
+      is.finite(.data[[m_trt]]),  is.finite(.data[[m_ctrl]]),
+      is.finite(.data[[sd_trt]]), is.finite(.data[[sd_ctrl]]),
+      is.finite(.data[[n_trt]]),  is.finite(.data[[n_ctrl]]),
+      .data[[m_trt]] > 0,         .data[[m_ctrl]] > 0
+    )
+
+  d <- escalc(
+    measure = "ROM",
+    m1i  = d[[m_trt]],  sd1i = d[[sd_trt]],  n1i = d[[n_trt]],
+    m2i  = d[[m_ctrl]], sd2i = d[[sd_ctrl]], n2i = d[[n_ctrl]],
+    data  = d
+  ) %>%
+    filter(is.finite(yi), is.finite(vi))
+
+  res <- rma.mv(yi, vi,
+                random = ~ 1 | ID / pair_id,
+                method = "REML",
+                data   = d)
+
+  tibble(
+    mpc   = (exp(as.numeric(coef(res))) - 1) * 100,
+    ci_lb = (exp(res$ci.lb) - 1) * 100,
+    ci_ub = (exp(res$ci.ub) - 1) * 100,
+    pval  = res$pval,
+    k     = nrow(d)
+  )
+}
+
+results <- bind_rows(
+  fit_pool_lrr(df_top, "Total_trt_final", "Total_trt_err_final", "Total_trt_N",
+                       "Total_cntrl_final", "Total_cntrl_err_final", "Total_cntrl_N") %>%
+    mutate(pool = "SOC"),
+  fit_pool_lrr(df_top, "MAOM_trt_final", "MAOM_trt_err_final", "MAOM_trt_N",
+                       "MAOM_cntrl_final", "MAOM_cntrl_err_final", "MAOM_cntrl_N") %>%
+    mutate(pool = "MAOC"),
+  fit_pool_lrr(df_top, "POM_trt_final", "POM_trt_err_final", "POM_trt_N",
+                       "POM_cntrl_final", "POM_cntrl_err_final", "POM_cntrl_N") %>%
+    mutate(pool = "POC")
+) %>%
+  mutate(pool = factor(pool, levels = c("POC", "MAOC", "SOC")))
+
+
+```
+
+```{r rocci_2021_stoten_absolute_units}
+
+# ── 3. Fit helper ─────────────────────────────────────────────────────────────
+fit_pool_lmer <- function(dat) {
+  if (n_distinct(dat$ID) < 3) return(tibble())
+  
+  fit      <- lmerTest::lmer(
+    value ~ condition * max_depth_c + (1 | pair_id),
+    data = dat, REML = TRUE
+  )
+  coef_mat <- summary(fit)$coefficients
+  if (!"condition" %in% rownames(coef_mat)) return(tibble())
+  
+  cf       <- coef_mat["condition", ]
+  cf_int   <- coef_mat["condition:max_depth_c", ]
+  t_crit   <- qt(0.975, df = cf["df"])
+  t_crit_i <- qt(0.975, df = cf_int["df"])
+  
+  tibble(
+    estimate     = cf["Estimate"],
+    se           = cf["Std. Error"],
+    lo           = cf["Estimate"] - t_crit * cf["Std. Error"],
+    hi           = cf["Estimate"] + t_crit * cf["Std. Error"],
+    pval         = cf["Pr(>|t|)"],
+    int_estimate = cf_int["Estimate"],
+    int_se       = cf_int["Std. Error"],
+    int_lo       = cf_int["Estimate"] - t_crit_i * cf_int["Std. Error"],
+    int_hi       = cf_int["Estimate"] + t_crit_i * cf_int["Std. Error"],
+    int_pval     = cf_int["Pr(>|t|)"],
+    k            = n_distinct(dat$pair_id)
+  )
+}
+
+# ── 4. Run ────────────────────────────────────────────────────────────────────
+results_lmer <- bind_rows(
+  reshape_pool(df_top, "Total_trt_final", "Total_cntrl_final") %>%
+    fit_pool_lmer() %>% mutate(pool = "SOC"),
+  reshape_pool(df_top, "MAOM_trt_final",  "MAOM_cntrl_final")  %>%
+    fit_pool_lmer() %>% mutate(pool = "MAOC"),
+  reshape_pool(df_top, "POM_trt_final",   "POM_cntrl_final")   %>%
+    fit_pool_lmer() %>% mutate(pool = "POC")
+) %>%
+  mutate(pool = factor(pool, levels = c("POC", "MAOC", "SOC")))
+
+```
+
+```{r rocci_2021_stoten_visualize}
+
+# ── Rocci panel A: pool concentration distributions ─────────────────────────
+
+df_top_long <- df_top %>%
+  select(pair_id, ID,
+         SOC_ctrl  = Total_cntrl_final, SOC_trt  = Total_trt_final,
+         MAOC_ctrl = MAOM_cntrl_final,  MAOC_trt = MAOM_trt_final,
+         POC_ctrl  = POM_cntrl_final,   POC_trt  = POM_trt_final) %>%
+  pivot_longer(
+    cols      = -c(pair_id, ID),
+    names_to  = c("pool", "condition"),
+    names_sep = "_",
+    values_to = "value"
+  ) %>%
+  filter(is.finite(value)) %>%
+  mutate(
+    pool      = factor(pool, levels = c("POC", "MAOC", "SOC")),
+    condition = factor(condition,
+                       levels = c("trt", "ctrl"),
+                       labels = c("N-amended", "Control"))
+  )
+
+pA_rocci <- ggplot(df_top_long,
+                   aes(x = value, y = pool)) +
+  geom_boxplot(aes(fill = condition),
+               alpha = 0.4, outlier.shape = NA, width = 0.5,
+               position = position_dodge(0.7)) +
+  geom_jitter(aes(fill = condition),
+              shape = 21, color = "black",
+              position = position_jitterdodge(jitter.height = 0,
+                                              dodge.width   = 0.7,
+                                              jitter.width  = 0.15),
+              size = 1.5, alpha = 0.2) +
+   scale_fill_manual(values = c("Control" = "grey85", "N-amended" = "grey25"),
+                  breaks = c("Control", "N-amended"),
+                  name = NULL) +
+  labs(x = expression("SOC concentration (g C kg soil"^{-1}*")"),
+       y = NULL) +
+  ggtitle(" ") +  
+  theme_bw() + # blank title for spacing (#1)
+  theme(legend.position   = c(0.8, 0.3),
+        legend.background = element_blank(),
+        legend.key        = element_blank(),
+        panel.grid        = element_blank())
+
+
+# ── Plot response ratios  ───────────────────────────────────────────────────────────────────
+p.r.2 <- ggplot(results, aes(y = pool, x = mpc, xmin = ci_lb, xmax = ci_ub)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_errorbarh(height = 0.15) +
+  geom_point(aes(shape = pool, fill = pool), size = 4) +
+  geom_text(aes(x = Inf, label = paste0("k = ", k)),
+            hjust = 1.1, size = 3.5) +
+  scale_shape_manual(values = c("SOC" = 23, "MAOC" = 21, "POC" = 19)) +
+  scale_fill_manual(values  = c("SOC" = "white", "MAOC" = "grey50", "POC" = "black")) +
+  coord_cartesian(clip = "off") +
+  labs(x = "Mean percent change (%)", y = NULL) +
+  theme_bw() +
+  theme(legend.position = "none",
+        panel.grid      = element_blank()) +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.2)))
+
+# ------ plot absolute units --------
+p.r.2.new <- ggplot(results_lmer, aes(y = pool, x = estimate, xmin = lo, xmax = hi)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_errorbarh(height = 0.15) +
+  geom_point(aes(shape = pool, fill = pool), size = 4) +
+  geom_text(aes(x = Inf, label = paste0("k = ", k)),
+            hjust = 1.1, size = 3.5) +
+  scale_shape_manual(values = c("SOC" = 23, "MAOC" = 21, "POC" = 19)) +
+  scale_fill_manual(values  = c("SOC" = "white", "MAOC" = "grey50", "POC" = "black")) +
+  coord_cartesian(clip = "off") +
+ labs(
+  x = expression(paste("Mean absolute change (g C kg soil"^{-1},")")),
+  y = NULL
+) +
+  theme_bw() +
+  theme(legend.position = "none",
+        panel.grid  = element_blank()) +
+  scale_x_continuous(expand = expansion(mult = c(0.05, 0.35)))
+
+#-----
+p.r.2_notitle     <- p.r.2     + ggtitle("Response ratio") +
+  theme(plot.title = element_text(face = "bold", size = 10, hjust = 0.5),
+        axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+p.r.2.new_notitle <- p.r.2.new + ggtitle("Absolute units") +
+  theme(plot.title = element_text(face = "bold", size = 10, hjust = 0.5),
+        axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+pA_titled <- pA_rocci + ggtitle(" ") +
+  theme(plot.title = element_text(face = "bold", size = 10, hjust = 0.5))
+
+fig.3 <- plot_grid(
+  pA_titled, p.r.2_notitle, p.r.2.new_notitle,
+  nrow       = 1,
+  labels     = c("A", "B", "C"),
+  label_size = 12,
+  rel_widths = c(1.2, 1, 1)
+)
+fig.3 <- ggdraw(fig.3) +
+  theme(plot.background = element_rect(fill = "white", color = NA))
+
+ggsave(file.path(fig_main, "fig3_Rocci.tiff"),
+       plot = fig.3, width = 10, height = 3.8, dpi = 600)
+
+
+
+```
+
+#PART 3.1 why response ratios mislead about variance - synthetic data 
+```{r synthetic_data_two_constrasting_soil_pools_variance}
+# ── Parameters ────────────────────────────────────────────────────────────────
+set.seed(42)
+n_studies     <- 250
+true_effect   <- 3
+sigma_between <- 3    # between-study SD in baseline — same for both pools
+sigma_trt     <- 1    # SD of treatment noise — same for both pools
+assumed_n     <- 5    # assumed replicates per arm for vi
+assumed_sd    <- 2    # assumed within-study SD for vi
+
+col_large <- "#0072B2"
+col_small <- "#E69F00"
+pool_colors <- c("Large pool" = col_large, "Small pool" = col_small)
+
+# ── Generate study-level data ─────────────────────────────────────────────────
+syn_pools <- bind_rows(
+  tibble(pool = "Large pool",
+         study_id = paste0("L_", 1:n_studies),
+         ctrl = rnorm(n_studies, mean = 20, sd = sigma_between)),
+  tibble(pool = "Small pool",
+         study_id = paste0("S_", 1:n_studies),
+         ctrl = rnorm(n_studies, mean = 10, sd = sigma_between))
+) %>%
+  mutate(
+    trt  = ctrl + rnorm(n(), mean = true_effect, sd = sigma_trt),
+    yi   = log(trt / ctrl),
+    vi   = assumed_sd^2 / (assumed_n * trt^2) + assumed_sd^2 / (assumed_n * ctrl^2),
+    pool = factor(pool, levels = c("Small pool", "Large pool"))
+  )
+
+syn_pools_sum <- syn_pools %>% 
+  group_by(pool) %>%
+  summarise(range = max(ctrl) - min(ctrl))
+
+# ── Long format for lmer ──────────────────────────────────────────────────────
+syn_long <- syn_pools %>%
+  pivot_longer(cols = c(ctrl, trt), names_to = "arm", values_to = "value") %>%
+  mutate(
+    condition = ifelse(arm == "trt", 1L, 0L),
+    arm       = factor(arm, levels = c("ctrl", "trt"),
+                       labels = c("Control", "Treatment"))
+  )
+
+# ── Panel B: rma per pool (back-transformed to % change) ─────────────────────
+fit_rma_pool <- function(pool_label) {
+  dat <- syn_pools %>% filter(pool == pool_label)
+  fit <- metafor::rma(yi, vi, data = dat, method = "REML")
+  tibble(
+    pool     = pool_label,
+    estimate = (exp(fit$b[1])    - 1) * 100,
+    lo       = (exp(fit$ci.lb)   - 1) * 100,
+    hi       = (exp(fit$ci.ub)   - 1) * 100
+  )
+}
+
+rma_results <- bind_rows(
+  fit_rma_pool("Large pool"),
+  fit_rma_pool("Small pool")
+) %>% mutate(pool = factor(pool, levels = c("Small pool", "Large pool")))
+
+# ── Panel C: lmer per pool ────────────────────────────────────────────────────
+fit_lmer_pool <- function(pool_label) {
+  dat <- syn_long %>% filter(pool == pool_label)
+  fit <- lmerTest::lmer(value ~ condition + (1 | study_id), data = dat, REML = TRUE)
+  cf     <- summary(fit)$coefficients["condition", ]
+  t_crit <- qt(0.975, df = cf["df"])
+  tibble(
+    pool     = pool_label,
+    estimate = cf["Estimate"],
+    lo       = cf["Estimate"] - t_crit * cf["Std. Error"],
+    hi       = cf["Estimate"] + t_crit * cf["Std. Error"]
+  )
+}
+
+lmer_results <- bind_rows(
+  fit_lmer_pool("Large pool"),
+  fit_lmer_pool("Small pool")
+) %>% mutate(pool = factor(pool, levels = c("Small pool", "Large pool")))
+
+# ── Shared theme ──────────────────────────────────────────────────────────────
+theme_fig <- theme_bw() +
+  theme(panel.grid  = element_blank(),
+        axis.text   = element_text(size = 11),
+        axis.title  = element_text(size = 12),
+        plot.title  = element_text(face = "bold", size = 11, hjust = 0.5),
+        plot.background = element_rect(fill = "white", color = NA))
+
+# ── Panel A: paired raw data ──────────────────────────────────────────────────
+
+syn_long_plot <- syn_long %>%
+  mutate(
+    y_group = factor(
+      paste(pool, arm, sep = "\n"),
+      levels = c("Small pool\nTreatment", "Small pool\nControl",
+                 "", # blank spacer
+                 "Large pool\nTreatment", "Large pool\nControl")
+    )
+  )
+
+# add blank rows for the spacer level so ggplot draws the axis position
+syn_long_plot <- bind_rows(
+  syn_long_plot,
+  tibble(y_group = factor("", levels = levels(syn_long_plot$y_group)))
+)
+
+pA <- ggplot(syn_long_plot, aes(x = value, y = y_group)) +
+  geom_boxplot(aes(fill = pool),
+               alpha = 0.35, outlier.shape = NA, width = 0.5,
+               na.rm = TRUE) +
+  geom_jitter(aes(color = pool, shape = arm),
+              height = 0.15, size = 1.5, alpha = 0.7,
+              na.rm = TRUE) +
+  scale_fill_manual(values  = pool_colors, guide = "none", na.translate = FALSE) +
+  scale_color_manual(values = pool_colors, guide = "none", na.translate = FALSE) +
+  scale_shape_manual(values = c("Control" = 22, "Treatment" = 24), name = NULL,
+                     na.translate = FALSE) +
+  labs(x = expression("SOC concentration (g C kg soil"^{-1}*")"),
+       y = NULL, title = " ") +
+  theme_fig +
+  theme(legend.position   = c(0.15, 0.5),
+        legend.background = element_blank(),
+        legend.key        = element_blank())
+
+# ── Panel B: LRR back-transformed to % change ─────────────────────────────────
+pB <- ggplot(rma_results, aes(x = estimate, y = pool, fill = pool)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.15, linewidth = 0.8) +
+  geom_point(size = 4, shape = 21, color = "black") +
+  scale_fill_manual(values = pool_colors, guide = "none") +
+  labs(x = "Treatment effect (%)", y = NULL, title = "Response ratio") +
+  theme_fig +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+# ── Panel C: mixed model in absolute units ────────────────────────────────────
+pC <- ggplot(lmer_results, aes(x = estimate, y = pool, fill = pool)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0.15, linewidth = 0.8) +
+  geom_point(size = 4, shape = 21, color = "black") +
+  scale_fill_manual(values = pool_colors, guide = "none") +
+  labs(x = expression("Treatment effect (g C kg soil"^{-1}*")"),
+       y = NULL, title = "Absolute units") +
+  theme_fig +
+  theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+
+# ── Assemble ──────────────────────────────────────────────────────────────────
+fig_variance <- plot_grid(pA, pB, pC,
+                          nrow = 1,
+                          labels = c("A", "B", "C"),
+                          label_size = 12,
+                          rel_widths = c(1.4, 1, 1))
+
+fig_variance <- ggdraw(fig_variance) +
+  theme(plot.background = element_rect(fill = "white", color = NA))
+
+fig_variance
+
+ggsave(file.path(fig_main, "fig_variance.tiff"),
+       plot = fig_variance, width = 11, height = 4, dpi = 600)
+
+l <- rnorm(n_studies, mean = 20, sd = sigma_between)
+s <- rnorm(n_studies, mean = 10, sd = sigma_between)
+sd(l)
+sd(s)
+
+```
+
+#PART 4: Zhao et al 2025 GCB 
+```{r zhao_2025_gcb_re_make_meta_analysis}
+
+df.z <- read_excel(file.path(data_dir, "data", "Zhao et al 2025 GCB 14890131", "Data sources.xlsx"))
+
+colnames(df.z) <- c(
+  "id",
+  "title",
+  "latitude",
+  "longitude",
+  "luc_a",
+  "c_moc_g_kg",
+  "t_moc_g_kg",
+  "c_soc_g_kg",
+  "t_soc_g_kg",
+  "c_poc_g_kg",
+  "t_poc_g_kg"
+)
+
+# 1) Map luc_a to panels (edit patterns if your luc_a labels differ)
+df.z.2 <- df.z %>%
+  mutate(
+    direction = case_when(
+      str_detect(luc_a, "\\+") ~ "Restoration",
+      str_detect(luc_a, "-")   ~ "Degradation",
+      TRUE                     ~ NA_character_
+    )
+  )
+
+#add soc_class
+df.z.2 <- df.z.2 %>%
+  mutate(soc_class = ifelse(c_soc_g_kg <= 10, "poor", "rich"))
+
+
+#create a concatenation of title with integer representing different locations (lat / long) within a paper
+df.z.2 <- df.z.2 %>%
+  group_by(title) %>%
+  mutate(
+    loc_num = as.integer(factor(paste(latitude, longitude))),
+    n_locs  = n_distinct(paste(latitude, longitude)),
+    site_id = ifelse(n_locs > 1, paste0(title, "_", loc_num), title)
+  ) %>%
+  ungroup() %>%
+  dplyr::select(-loc_num, -n_locs)
+
+# 2) Compute effect sizes (LRR = ln(T/C)) for pools + fractions
+#    Fractions: fMAOC = MAOC/SOC, fPOC = POC/SOC
+effects_long <- df.z.2 %>%
+  mutate(
+    # fractions in control / treatment
+    c_fmaoc = c_moc_g_kg / c_soc_g_kg,
+    t_fmaoc = t_moc_g_kg / t_soc_g_kg,
+    c_fpoc  = c_poc_g_kg / c_soc_g_kg,
+    t_fpoc  = t_poc_g_kg / t_soc_g_kg,
+
+    # LRRs (drop later if any are invalid)
+    lrr_soc   = log(t_soc_g_kg / c_soc_g_kg),
+    lrr_maoc  = log(t_moc_g_kg / c_moc_g_kg),
+    lrr_poc   = log(t_poc_g_kg / c_poc_g_kg),
+    lrr_fmaoc = log(t_fmaoc / c_fmaoc),
+    lrr_fpoc  = log(t_fpoc  / c_fpoc)
+  ) %>%
+  dplyr::select(site_id, direction, soc_class, starts_with("lrr_")) %>%
+  pivot_longer(
+    cols = starts_with("lrr_"),
+    names_to = "response",
+    values_to = "yi"
+  ) %>%
+  mutate(
+    response = recode(
+      response,
+      lrr_soc   = "SOC",
+      lrr_maoc  = "MAOC",
+      lrr_poc   = "POC",
+      lrr_fmaoc = "fMAOC",
+      lrr_fpoc  = "fPOC"
+    ),
+    response = factor(response, levels = c("SOC", "MAOC", "POC", "fMAOC", "fPOC"))
+  ) %>%
+  # Keep only usable values: finite, not NA
+  filter(!is.na(direction), !is.na(soc_class), is.finite(yi))
+
+# 3) Meta-analysis helper
+#    - Uses equal within-effect variance (vi = 1) because we don't have SD/n
+#    - Then applies robust SEs clustered by 'title' (study id proxy)
+fit_meta <- function(dat) {
+  # Need at least a few points
+  if (nrow(dat) < 3) return(NULL)
+
+  # Random-effects meta-analysis (REML)
+  m <- rma.uni(yi = yi, vi = rep(1, nrow(dat)), method = "REML", data = dat)
+
+  # Robust SE clustered by study (site_id)
+  # metafor::robust gives cluster-robust inference
+  mr <- robust(m, cluster = dat$site_id)
+
+  # Pull estimate + robust CI + p
+  out <- tibble(
+    estimate = as.numeric(mr$b),
+    ci_lb    = as.numeric(mr$ci.lb),
+    ci_ub    = as.numeric(mr$ci.ub),
+    pval     = as.numeric(mr$pval),
+    k        = dplyr::n_distinct(dat$site_id),
+    n_study  = dplyr::n_distinct(dat$site_id)
+  )
+  out
+}
+
+# 4) Run meta-analyses per panel x response
+meta_sum <- effects_long %>%
+  group_by(direction, response) %>%
+  group_modify(~{
+    res <- fit_meta(.x)
+    if (is.null(res)) return(tibble())
+    res
+  }) %>%
+  ungroup() %>%
+  mutate(
+    stars = case_when(
+      pval < 0.001 ~ "***",
+      pval < 0.01  ~ "**",
+      pval < 0.05  ~ "*",
+      TRUE         ~ ""
+    ),
+    # label like the figure: "SOC-493"
+    y_lab = paste0(as.character(response), "-", k)
+  )
+
+meta_sum
+# View(meta_sum)
+
+# --- Colors approximating the figure ---
+resp_colors <- c(
+  "SOC"   = "#8B1A1A",   # dark red
+  "MAOC"  = "#C9A227",   # gold
+  "POC"   = "#1F3A6E",   # dark navy
+  "fMAOC" = "#2E7D52",   # dark green
+  "fPOC"  = "#5B9BD5"    # steel blue
+)
+
+# --- Fix ordering ---
+# ggplot draws y bottom-to-top, so fPOC first → SOC ends up at top
+meta_sum_plot <- meta_sum %>%
+  mutate(
+    response  = factor(response,  levels = c("fPOC", "fMAOC", "POC", "MAOC", "SOC")),
+    direction = factor(direction, levels = c("Restoration", "Degradation"))
+  ) %>%
+  arrange(direction, response) %>%
+  mutate(y_lab = factor(y_lab, levels = unique(y_lab)))  # preserves sort order as factor
+
+# --- Plot ---
+p2 <- ggplot(meta_sum_plot, aes(x = estimate, y = y_lab, color = response)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_errorbarh(aes(xmin = ci_lb, xmax = ci_ub), height = 0.15) +
+  geom_point(size = 3) +
+  geom_text(
+    aes(x = ci_ub, label = stars),   # anchored to CI upper end, not estimate
+    color = "black",
+    hjust = -0.2, vjust = 0.5,
+    size  = 4.5
+  ) +
+  scale_color_manual(values = resp_colors) +
+  facet_wrap(~direction, nrow = 1, scales = "free_y") +  # free_y = labels on both panels
+  labs(x = "Mean effect size (LRR with 95% CI)", y = NULL) +
+  theme_bw() +
+  theme(
+    strip.background = element_blank(),
+    strip.text       = element_text(face = "bold", size = 11),
+    panel.grid       = element_blank(),
+    legend.position  = "none",
+    axis.text.y      = element_text(size = 10)
+  )
+
+p2
+
+###the initial SOC partitionin figure
+
+# ── meta_sum: add soc_class to group_by ───────────────────────────────────────
+meta_sum_soc <- effects_long %>%
+  group_by(direction, response, soc_class) %>%
+  group_modify(~{
+    res <- fit_meta(.x)
+    if (is.null(res)) return(tibble())
+    res
+  }) %>%
+  ungroup() %>%
+  mutate(
+    stars = case_when(
+      pval < 0.001 ~ "***",
+      pval < 0.01  ~ "**",
+      pval < 0.05  ~ "*",
+      TRUE         ~ ""
+    )
+  )
+
+# ── Plot: LRR version, SOC/MAOC/POC only ─────────────────────────────────────
+soc_colors <- c("rich" = "#8B1A1A", "poor" = "#C9A227")
+
+meta_sum_plot <- meta_sum_soc %>%
+  filter(response %in% c("SOC", "MAOC", "POC")) %>%
+  mutate(
+    response  = factor(response,  levels = c("SOC", "MAOC", "POC")),
+    direction = factor(direction, levels = c("Restoration", "Degradation")),
+    soc_class = factor(soc_class, levels = c("poor", "rich"))
+  )
+
+p.z.lrr <- ggplot(meta_sum_plot,
+                   aes(x = estimate, y = soc_class, color = soc_class)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_errorbarh(aes(xmin = ci_lb, xmax = ci_ub), height = 0) +
+  geom_point(size = 3) +
+  geom_text(
+    aes(x = ci_ub, label = stars),
+    color = "black", hjust = -0.2, vjust = 0.5, size = 4
+  ) +
+    geom_text(
+    aes(x = -1.1, label = k),
+    hjust = 0, color = "black", size = 3.2
+  ) +
+  scale_color_manual(
+    values = soc_colors,
+    labels = c("rich" = "Initial rich SOC (>10 g/kg)",
+               "poor" = "Initial poor SOC (≤10 g/kg)"),
+    name   = NULL
+  ) +
+  scale_y_discrete(labels = NULL) +
+  scale_x_continuous(limits = c(-1.2, 1.2), breaks = c(-1, 0, 1)) +
+  facet_grid(response ~ direction) +
+  coord_cartesian(clip = "off") +
+  labs(x = "Mean effect size (LRR with 95% CI)", y = NULL) +
+  geom_text(
+    data = meta_sum_plot %>% distinct(response, direction),
+    aes(x = 1.15, y = 2.4, label = response),
+    inherit.aes = FALSE,
+    hjust = 1, vjust = 1, fontface = "bold", size = 3.5, color = "black"
+  ) +
+  theme_bw() +
+  theme(
+    strip.background     = element_blank(),
+    strip.text           = element_text(face = "bold", size = 10),
+    panel.grid           = element_blank(),
+    axis.text.y          = element_blank(),
+    axis.ticks.y         = element_blank(),
+    legend.position      = "top",
+    legend.justification = "right",
+    plot.margin          = margin(5, 5, 5, 35)
+  ) +
+  theme(strip.text.y = element_blank())
+
+p.z.lrr
+
+```
+
+```{r zhao_2025_gcb_plotting}
+
+# ── 1. Build long format with all 5 pools ─────────────────────────────────────
+df_long <- df.z.2 %>%
+  mutate(
+    direction = case_when(
+      str_detect(luc_a, "\\+") ~ "Restoration",
+      str_detect(luc_a, "-")   ~ "Degradation"
+    ),
+    # fractions computed before pivoting
+    c_fmaoc = c_moc_g_kg / c_soc_g_kg,
+    t_fmaoc = t_moc_g_kg / t_soc_g_kg,
+    c_fpoc  = c_poc_g_kg / c_soc_g_kg,
+    t_fpoc  = t_poc_g_kg / t_soc_g_kg
+  ) %>%
+  filter(!is.na(direction), !is.na(soc_class)) %>%
+  dplyr::select(site_id, direction, soc_class,
+         c_soc_g_kg, t_soc_g_kg,
+         c_moc_g_kg, t_moc_g_kg,
+         c_poc_g_kg, t_poc_g_kg,
+         c_fmaoc,    t_fmaoc,
+         c_fpoc,     t_fpoc) %>%
+  pivot_longer(
+    cols      = -c(site_id, direction, soc_class),
+    names_to  = "var",
+    values_to = "value"
+  ) %>%
+  mutate(
+    condition = ifelse(str_starts(var, "c_"), 0L, 1L),
+    # fmaoc/fpoc checked first — both contain "moc"/"poc" so order matters
+    pool = case_when(
+      str_detect(var, "fmaoc") ~ "fMAOC",
+      str_detect(var, "fpoc")  ~ "fPOC",
+      str_detect(var, "soc")   ~ "SOC",
+      str_detect(var, "moc")   ~ "MAOC",
+      str_detect(var, "poc")   ~ "POC"
+    ),
+    pool = factor(pool, levels = c("SOC", "MAOC", "POC", "fMAOC", "fPOC"))
+  ) %>%
+  filter(is.finite(value))
+
+# ── 2. Fit helper ─────────────────────────────────────────────────────────────
+fit_luc_model <- function(dat) {
+  if (n_distinct(dat$site_id) < 3) return(tibble())
+  fit    <- lmerTest::lmer(value ~ condition + (1 | site_id), data = dat, REML = TRUE)
+  cf     <- summary(fit)$coefficients["condition", ]
+  t_crit <- qt(0.975, df = cf["df"])
+  tibble(
+    estimate = cf["Estimate"],
+    se       = cf["Std. Error"],
+    lo       = cf["Estimate"] - t_crit * cf["Std. Error"],
+    hi       = cf["Estimate"] + t_crit * cf["Std. Error"],
+    pval     = cf["Pr(>|t|)"],
+    k        = dplyr::n_distinct(dat$site_id),
+    n_sites  = n_distinct(dat$site_id)
+  )
+}
+
+# ── 3. Run ────────────────────────────────────────────────────────────────────
+results <- df_long %>%
+  group_by(direction, soc_class, pool) %>%
+  group_modify(~ fit_luc_model(.x)) %>%
+  ungroup() %>%
+  mutate(
+    stars     = case_when(
+      pval < 0.001 ~ "***",
+      pval < 0.01  ~ "**",
+      pval < 0.05  ~ "*",
+      TRUE         ~ ""
+    ),
+    soc_class = factor(soc_class, levels = c("poor", "rich")),
+    direction = factor(direction, levels = c("Restoration", "Degradation"))
+  )
+
+# ── 4. Plot ───────────────────────────────────────────────────────────────────
+soc_colors <- c("rich" = "#8B1A1A", "poor" = "#C9A227")
+
+p.z.mm <- ggplot(subset(results, pool != "fPOC" & pool != "fMAOC"), aes(x = estimate, y = soc_class, color = soc_class)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_errorbarh(aes(xmin = lo, xmax = hi), height = 0) +
+  geom_point(size = 3) +
+  geom_text(
+    aes(x = hi, label = stars),
+    color = "black", hjust = -0.2, vjust = 0.5, size = 4
+  ) +
+  geom_text(
+    aes(x = -13, label = k),
+    hjust = 1.3, color = "black", size = 3.2
+  ) +
+  scale_color_manual(
+    values = soc_colors,
+    labels = c("rich" = "Initial rich SOC (>10 g/kg)",
+               "poor" = "Initial poor SOC (≤10 g/kg)"),
+    name   = NULL
+  ) +
+  scale_y_discrete(labels = NULL) +
+   scale_x_continuous(limits = c(-15, 15), breaks = c(-15, -10, -5, 0, 5, 10, 15)) +
+  # free_x is important here — g/kg and fraction scales are incomparable
+  facet_grid(pool ~ direction) +
+  coord_cartesian(clip = "off") +
+  labs(
+    x = "Mean absolute change (g C/kg soil)",
+    y = NULL
+  ) +
+  geom_text(
+    data = subset(results, pool != "fPOC" & pool != "fMAOC") %>% distinct(pool, direction),
+    aes(x = 15, y = 2.4, label = pool),
+    inherit.aes = FALSE,
+    hjust = 1, vjust = 1, fontface = "bold", size = 3.5, color = "black"
+  ) +
+  theme_bw() +
+  theme(
+    strip.background     = element_blank(),
+    strip.text           = element_text(face = "bold", size = 10),
+    panel.grid           = element_blank(),
+    axis.text.y          = element_blank(),
+    axis.ticks.y         = element_blank(),
+    legend.position      = "top",
+    legend.justification = "right",
+    plot.margin          = margin(5, 5, 5, 35)
+  ) +
+  theme(strip.text.y = element_blank())
+
+p.z.mm
+
+label_es <- ggdraw() +
+  draw_label("Response ratio", angle = 90, fontface = "bold", size = 10)
+label_mm <- ggdraw() +
+  draw_label("Absolute units", angle = 90, fontface = "bold", size = 10)
+
+row1_lab <- plot_grid(label_es, p.z.lrr, ncol = 2, rel_widths = c(0.08, 1))
+row2_lab <- plot_grid(label_mm, p.z.mm,  ncol = 2, rel_widths = c(0.08, 1))
+
+fig.4 <- plot_grid(row1_lab, row2_lab, nrow = 2, labels = c("A", "B"), label_size = 12)
+
+fig.4 
+
+ggsave(file.path(fig_main, "fig4_Zhao.tiff"),
+       plot = fig.4, width = 6, height = 9, dpi = 600)
+
+
+```
+
+#PART 5: depth demonstration: can interaction effect in model can accommodate variable depth of stock reports - synthetic data
+```{r synthetic_data_manure_30cm_influence}
+
+set.seed(99)
+n_sites_m <- 20
+doi       <- 30  # depth of influence
+
+# ── Site-level parameters ─────────────────────────────────────────────────────
+site_params_m <- tibble(
+  site_id    = paste0("site_", 1:n_sites_m),
+  a          = rnorm(n_sites_m, mean = 25,    sd = 5),
+  b          = rnorm(n_sites_m, mean = 0.035, sd = 0.005),
+  eps_effect = rnorm(n_sites_m, mean = 0,     sd = 0.5)
+)
+
+# ── Build 1 cm resolved dataset ───────────────────────────────────────────────
+syn_manure <- crossing(site_params_m, depth_cm = 1:40) %>%
+  mutate(
+    soc_conc_ctrl  = a * exp(-b * depth_cm),
+    bd             = 1.2 + 0.004 * depth_cm,
+    trt_effect     = ifelse(depth_cm <= doi, 3.0 + eps_effect, 0),
+    soc_conc_trt   = soc_conc_ctrl + trt_effect,
+    soc_stock_ctrl = soc_conc_ctrl * bd * 0.01,
+    soc_stock_trt  = soc_conc_trt  * bd * 0.01
+  )
+
+# ── Helper: aggregate to cumulative stock at a given bottom depth ─────────────
+agg_to_depth <- function(dat, bot_depths) {
+  dat %>%
+    left_join(bot_depths, by = "site_id") %>%
+    filter(depth_cm <= bot_depth) %>%
+    group_by(site_id, bot_depth) %>%
+    summarise(
+      stock_ctrl = sum(soc_stock_ctrl),
+      stock_trt  = sum(soc_stock_trt),
+      .groups    = "drop"
+    ) %>%
+    mutate(bot_depth_c = bot_depth - mean(bot_depth))
+}
+
+# ── Scenario A: all bottom depths < 30 cm (multiples of 5, 10–25 cm) ─────────
+set.seed(101)
+bot_A <- tibble(
+  site_id   = site_params_m$site_id,
+  bot_depth = sample(seq(10, 25, by = 5), n_sites_m, replace = TRUE)
+)
+
+# ── Scenario B: all bottom depths ≥ 30 cm (multiples of 5, 30–40 cm) ─────────
+set.seed(102)
+bot_B <- tibble(
+  site_id   = site_params_m$site_id,
+  bot_depth = sample(seq(30, 40, by = 5), n_sites_m, replace = TRUE)
+)
+
+agg_A <- agg_to_depth(syn_manure, bot_A)
+agg_B <- agg_to_depth(syn_manure, bot_B)
+
+# ── Long format ───────────────────────────────────────────────────────────────
+long_A <- agg_A %>%
+  pivot_longer(cols = c(stock_ctrl, stock_trt),
+               names_to = "arm", values_to = "stock") %>%
+  mutate(condition = ifelse(arm == "stock_trt", 1L, 0L))
+
+long_B <- agg_B %>%
+  pivot_longer(cols = c(stock_ctrl, stock_trt),
+               names_to = "arm", values_to = "stock") %>%
+  mutate(condition = ifelse(arm == "stock_trt", 1L, 0L))
+
+# ── Models ────────────────────────────────────────────────────────────────────
+fit_A <- lmerTest::lmer(stock ~ condition * bot_depth_c + (1 | site_id),
+                        data = long_A, REML = TRUE)
+
+fit_B <- lmerTest::lmer(stock ~ condition * bot_depth_c + (1 | site_id),
+                        data = long_B, REML = TRUE)
+
+summary(fit_A)
+summary(fit_B)
+
+library(emmeans)
+emmeans(fit_A, pairwise ~ condition)
+emmeans(fit_B, pairwise ~ condition)
+
+```
+
+```{r visualize}
+
+# ── Panel 1: SOC concentration profiles (undegraded) ─────────────────────────
+syn_manure_mean <- syn_manure %>%
+  group_by(depth_cm) %>%
+  summarise(
+    ctrl_mean = mean(soc_conc_ctrl),
+    trt_mean  = mean(soc_conc_trt),
+    .groups   = "drop"
+  )
+
+p1 <- ggplot() +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0, ymax = 30,
+           fill = "grey85", alpha = 0.5) +
+  # Individual site lines (thin, transparent)
+  geom_path(data = syn_manure,
+            aes(x = soc_conc_ctrl, y = depth_cm, group = site_id),
+            color = "#56B4E9", alpha = 0.25, linewidth = 0.35) +
+  geom_path(data = syn_manure,
+            aes(x = soc_conc_trt, y = depth_cm, group = site_id),
+            color = "#E69F00", alpha = 0.25, linewidth = 0.35) +
+  # Mean lines
+  geom_path(data = syn_manure_mean,
+            aes(x = ctrl_mean, y = depth_cm, color = "Control"), linewidth = 1.0) +
+  geom_path(data = syn_manure_mean,
+            aes(x = trt_mean,  y = depth_cm, color = "Manure"),  linewidth = 1.0) +
+  geom_hline(yintercept = 30, linetype = "dashed", color = "grey40", linewidth = 0.7) +
+  annotate("text", x = Inf, y = 31,
+           label = "Depth of influence", hjust = 1, vjust = 0,
+           size = 3, color = "grey40") +
+  scale_y_reverse(name = "Soil depth (cm)",
+                  limits = c(42, 0), breaks = seq(0, 40, by = 10)) +
+  scale_x_continuous(name = expression("SOC concentration (g C kg soil"^{-1}*")")) +
+  scale_color_manual(values = c("Control" = "#56B4E9", "Manure" = "#E69F00")) +
+  labs(color = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        legend.position = c(0.72, 0.25),
+        axis.title = element_text(size = 11),
+        axis.text  = element_text(size = 10))
+
+# ── Panel 2: Sampling bottom depths by scenario ───────────────────────────────
+bot_scenarios <- bind_rows(
+  bot_A %>% mutate(scenario = "A: Shallow\n(< 30 cm)"),
+  bot_B %>% mutate(scenario = "B: Deep\n(≥ 30 cm)")
+) %>%
+  mutate(scenario = factor(scenario,
+                           levels = c("A: Shallow\n(< 30 cm)", "B: Deep\n(≥ 30 cm)")))
+
+p2 <- ggplot(bot_scenarios, aes(x = scenario, y = bot_depth, color = scenario)) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0, ymax = 30,
+           fill = "grey85", alpha = 0.5) +
+  geom_hline(yintercept = 30, linetype = "dashed", color = "grey40", linewidth = 0.7) +
+  geom_jitter(width = 0.12, height = 0, size = 2.5, alpha = 0.85) +
+  annotate("text", x = 2.45, y = 31,
+           label = "Depth of influence", hjust = 1, vjust = 0,
+           size = 3, color = "grey40") +
+  scale_y_reverse(name = "Sampling bottom depth (cm)",
+                  limits = c(42, 0), breaks = seq(0, 40, by = 10)) +
+  scale_color_manual(values = c("A: Shallow\n(< 30 cm)" = "#E69F00",
+                                "B: Deep\n(≥ 30 cm)"   = "#0072B2")) +
+  labs(x = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        legend.position = "none",
+        axis.title = element_text(size = 11),
+        axis.text  = element_text(size = 10))
+
+# ── Panel 3: Model coefficients ───────────────────────────────────────────────
+extract_coefs <- function(fit, scenario_label) {
+  s       <- summary(fit)$coefficients
+  coef_df <- as.data.frame(s) %>%
+    rownames_to_column("term") %>%
+    filter(term %in% c("condition", "condition:bot_depth_c")) %>%
+    mutate(
+      scenario  = scenario_label,
+      conf.low  = Estimate - qt(0.975, df) * `Std. Error`,
+      conf.high = Estimate + qt(0.975, df) * `Std. Error`,
+      term_label = recode(term,
+        "condition"             = "Treatment\neffect",
+        "condition:bot_depth_c" = "Treatment ×\nDepth"
+      ),
+      term_label = factor(term_label,
+                          levels = c("Treatment ×\nDepth", "Treatment\neffect"))
+    )
+}
+
+coef_df <- bind_rows(
+  extract_coefs(fit_A, "A: Shallow"),
+  extract_coefs(fit_B, "B: Deep")
+) %>%
+  mutate(scenario = factor(scenario, levels = c("A: Shallow", "B: Deep")))
+
+p3 <- ggplot(coef_df,
+             aes(x = Estimate, y = term_label,
+                 color = scenario, shape = scenario)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey40", linewidth = 0.7) +
+  geom_point(size = 3.5, position = position_dodge(width = 0.5)) +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high),
+                 height = 0.2, linewidth = 0.8,
+                 position = position_dodge(width = 0.5)) +
+  scale_color_manual(values = c("A: Shallow" = "#E69F00", "B: Deep" = "#0072B2")) +
+  scale_shape_manual(values = c("A: Shallow" = 16, "B: Deep" = 17)) +
+  labs(x = "Coefficient estimate (SOC stock, cumulative)",
+       y = NULL, color = NULL, shape = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        legend.position = "bottom",
+        axis.title = element_text(size = 11),
+        axis.text  = element_text(size = 10))
+
+# ── Assemble ──────────────────────────────────────────────────────────────────
+fig_manure <- plot_grid(p1, p2, p3,
+                        nrow   = 1,
+                        labels = c("A", "B", "C"),
+                        label_size = 12,
+                        rel_widths = c(1.1, 0.75, 1.0))
+
+fig_manure
+
+ggsave(file.path(fig_main, "fig_manure_scenarios.tiff"),
+       plot = fig_manure, width = 13, height = 5, dpi = 600)
+
+#what was true effect of manure?
+
+true_effects <- syn_manure %>%
+  filter(depth_cm <= 15) %>%                        # depth of influence only
+  group_by(site_id) %>%
+  summarise(
+    stock_ctrl  = sum(soc_stock_ctrl),
+    stock_trt   = sum(soc_stock_trt),
+    true_effect = sum(soc_stock_trt - soc_stock_ctrl),
+    .groups     = "drop"
+  )
+
+
+
+
+# Summary across sites
+true_effects %>%
+  summarise(
+    mean_effect = mean(true_effect),
+    sd_effect   = sd(true_effect),
+    min_effect  = min(true_effect),
+    max_effect  = max(true_effect)
+  )
+
+```
+
+
+#SUPPLEMENT 1: depth demonstration: non-linear tillage effect - synthetic data
+```{r toy_data_tillage}
+
+set.seed(42)
+n_sites <- 20
+depths  <- 1:100
+
+site_params <- tibble(
+  site_id   = paste0("site_", 1:n_sites),
+  a         = rnorm(n_sites, mean = 25,    sd = 5),
+  b         = rnorm(n_sites, mean = 0.035, sd = 0.005),
+  eps_0_5   = rnorm(n_sites, mean = 0, sd = 0.5),
+  eps_5_25  = rnorm(n_sites, mean = 0, sd = 0.5),
+  eps_25_40 = rnorm(n_sites, mean = 0, sd = 0.3)
+)
+
+syn_depth <- crossing(site_params, depth_cm = depths) %>%
+  mutate(
+    soc_conc_ctrl  = a * exp(-b * depth_cm),
+    bd             = 1.2 + 0.004 * depth_cm,
+    trt_effect     = case_when(
+      depth_cm <=  5 ~  5.0 + eps_0_5,
+      depth_cm <= 25 ~ -1.5 + eps_5_25,
+      depth_cm <= 40 ~ -0.3 + eps_25_40,
+      TRUE           ~  0
+    ),
+    soc_conc_trt   = soc_conc_ctrl + trt_effect,
+    soc_stock_ctrl = soc_conc_ctrl * bd * 0.01,
+    soc_stock_trt  = soc_conc_trt  * bd * 0.01
+  )
+
+# ── Visualize profiles ────────────────────────────────────────────────────────
+syn_long_conc <- syn_depth %>%
+  pivot_longer(cols = c(soc_conc_ctrl, soc_conc_trt),
+               names_to  = "arm",
+               values_to = "soc_conc") %>%
+  mutate(arm = recode(arm,
+                      "soc_conc_ctrl" = "Control",
+                      "soc_conc_trt"  = "No-till"))
+
+p_profiles <- ggplot(syn_long_conc,
+                     aes(x = soc_conc, y = depth_cm,
+                         color = arm)) +
+  #geom_line(linewidth = 0.5) +
+  geom_point() +
+  scale_y_reverse(name = "Depth (cm)") +
+  scale_x_continuous(name = "SOC concentration (g C kg⁻¹)") +
+  scale_color_manual(values = c("Control" = "#0072B2", "No-till" = "#E69F00")) +
+  facet_wrap(~ site_id, ncol = 5) +
+  geom_hline(yintercept = 50) +
+  labs(color = NULL) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank(),
+        legend.position  = "bottom",
+        strip.text       = element_text(size = 7),
+        axis.text        = element_text(size = 6))
+
+p_profiles
+
+
+
+syn_long_stock <- syn_depth %>%
+  pivot_longer(cols = c(soc_stock_ctrl, soc_stock_trt),
+               names_to  = "arm",
+               values_to = "soc_stock") %>%
+  mutate(arm = recode(arm,
+                      "soc_stock_ctrl" = "Control",
+                      "soc_stock_trt"  = "No-till"))
+
+p_profiles <- ggplot(syn_long_stock,
+                     aes(x = soc_stock, y = depth_cm,
+                         color = arm)) +
+  #geom_line(linewidth = 0.5) +
+  geom_point() +
+  scale_y_reverse(name = "Depth (cm)") +
+  scale_x_continuous(name = "SOC stock (⁻¹)") +
+  scale_color_manual(values = c("Control" = "#0072B2", "No-till" = "#E69F00")) +
+  facet_wrap(~ site_id, ncol = 5) +
+  geom_hline(yintercept = 50) +
+  labs(color = NULL) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank(),
+        legend.position  = "bottom",
+        strip.text       = element_text(size = 7),
+        axis.text        = element_text(size = 6))
+
+p_profiles
+
+
+#show differences 
+syn_diff <- syn_depth %>%
+  mutate(diff = soc_conc_trt - soc_conc_ctrl)
+
+syn_diff_mean <- syn_diff %>%
+  group_by(depth_cm) %>%
+  summarise(mean_diff = mean(diff), .groups = "drop")
+
+syn_diff_mean <- syn_diff %>%
+  group_by(depth_cm) %>%
+  summarise(mean_diff = mean(diff), .groups = "drop") %>%
+  arrange(depth_cm)
+
+# ── 1. Improved plot ──────────────────────────────────────────────────────────
+p_depth_diff <- ggplot() +
+  geom_hex(data = syn_diff,
+           aes(x = diff, y = depth_cm),
+           bins = 40) +
+  scale_fill_gradient(low = "grey90", high = "#0072B2",
+                      name = "Count") +
+  geom_path(data = syn_diff_mean,
+            aes(x = mean_diff, y = depth_cm),
+            color = "black", linewidth = 0.9) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey40") +
+  scale_y_reverse(name = "Soil depth (cm)",
+                  breaks = seq(0, 100, by = 10)) +
+  scale_x_continuous(name = expression("Treatment effect on SOC concentration (g C kg soil"^{-1}*")")) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank(),
+        axis.text  = element_text(size = 11),
+        axis.title = element_text(size = 12),
+        legend.position = c(0.85, 0.5))
+
+p_depth_diff
+
+ggsave(file.path(fig_main, "fig_depth_diff.tiff"),
+       plot = p_depth_diff, width = 6, height = 7, dpi = 600)
+
+# ── 2. Naive linear interaction model ────────────────────────────────────────
+syn_model <- syn_depth %>%
+  pivot_longer(cols = c(soc_conc_ctrl, soc_conc_trt),
+               names_to  = "arm",
+               values_to = "value") %>%
+  mutate(
+    condition   = ifelse(arm == "soc_conc_trt", 1L, 0L),
+    depth_mid_c = depth_cm - mean(depth_cm)
+  )
+
+fit_naive <- lmerTest::lmer(
+  value ~ condition * depth_mid_c + (1 | site_id),
+  data = syn_model, REML = TRUE
+)
+
+# ── 3. Nice model output table ────────────────────────────────────────────────
+coef_mat <- summary(fit_naive)$coefficients
+
+results_naive <- as.data.frame(coef_mat) %>%
+  rownames_to_column("Term") %>%
+  mutate(
+    Term = recode(Term,
+      "(Intercept)"           = "Intercept",
+      "condition"             = "Treatment (no-till)",
+      "depth_mid_c"           = "Depth (centered)",
+      "condition:depth_mid_c" = "Treatment × Depth"),
+    CI_lo = Estimate - qt(0.975, df = df) * `Std. Error`,
+    CI_hi = Estimate + qt(0.975, df = df) * `Std. Error`,
+    across(c(Estimate, `Std. Error`, CI_lo, CI_hi), ~round(.x, 3)),
+    `Pr(>|t|)` = ifelse(`Pr(>|t|)` < 0.001, "<0.001",
+                        as.character(round(`Pr(>|t|)`, 3)))
+  ) %>%
+  dplyr::select(Term, Estimate, `Std. Error`, CI_lo, CI_hi, `Pr(>|t|)`) %>%
+  rename("95% CI lower" = CI_lo, "95% CI upper" = CI_hi, "p-value" = `Pr(>|t|)`)
+
+# Print as clean table
+knitr::kable(results_naive, align = "lrrrrr",
+             caption = "Linear mixed model with depth as continuous interaction term.")
+
+ft <- flextable(results_naive) %>%
+  set_caption("Linear mixed model with depth as continuous interaction term.") %>%
+  autofit()
+
+# Save to Word
+save_as_docx(ft, path = file.path(fig_main, "model_output_naive.docx"))
+
+```
+
+```{r degrade_random_depth_aggregation} 
+
+# ── Helper: generate random increment boundaries within a zone ────────────────
+make_increments <- function(zone_top, zone_bot, min_inc, max_inc) {
+  boundaries <- zone_top
+  current    <- zone_top
+  while (current < zone_bot) {
+    remaining <- zone_bot - current
+    if (remaining <= min_inc) {
+      boundaries <- c(boundaries, zone_bot)
+      break
+    }
+    inc_size <- sample(seq(min_inc, min(max_inc, remaining), by = 5), 1)
+    current  <- current + inc_size
+    boundaries <- c(boundaries, current)
+  }
+  tibble(
+    top = boundaries[-length(boundaries)],
+    bot = boundaries[-1]
+  )
+}
+
+# ── Draw increment structure per site ────────────────────────────────────────
+set.seed(123)
+site_increments <- lapply(unique(syn_depth$site_id), function(sid) {
+  bind_rows(
+    make_increments( 0,  20, 5, 20),
+    make_increments(20,  40, 5, 20),
+    make_increments(40, 100, 5, 40)
+  ) %>%
+    mutate(site_id = sid)
+}) %>%
+  bind_rows()
+
+
+syn_composited <- syn_depth %>%
+  left_join(
+    site_increments %>%
+      rowwise() %>%
+      reframe(site_id = site_id, depth_cm = (top + 1):bot, top = top, bot = bot),
+    by = c("site_id", "depth_cm")
+  ) %>%
+  group_by(site_id, top, bot) %>%
+  summarise(
+    soc_conc_ctrl  = mean(soc_conc_ctrl),
+    soc_conc_trt   = mean(soc_conc_trt),
+    soc_stock_ctrl = sum(soc_stock_ctrl),
+    soc_stock_trt  = sum(soc_stock_trt),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    depth_mid = (top + bot) / 2,
+    inc_depth = bot - top
+  )
+
+
+p_increments <- ggplot(site_increments,
+                       aes(xmin = as.numeric(factor(site_id)) - 0.4,
+                           xmax = as.numeric(factor(site_id)) + 0.4,
+                           ymin = top, ymax = bot)) +
+  geom_rect(fill = "#0072B2", color = "white", alpha = 0.6) +
+  geom_hline(yintercept = c(20, 40), linetype = "dashed", color = "grey30") +
+  scale_y_reverse(name = "Depth (cm)", breaks = seq(0, 100, by = 20)) +
+  scale_x_continuous(name = "Site",
+                     breaks = 1:n_sites,
+                     labels = paste0("s", 1:n_sites)) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank(),
+        axis.text.x = element_text(angle = 45, hjust = 1, size = 7))
+
+p_increments
+
+
+
+```
+
+```{r apply_model}
+
+
+# ── Prepare long format with depth_mid_c ─────────────────────────────────────
+depth_mid_mean <- mean(syn_composited$depth_mid)
+
+syn_model <- syn_composited %>%
+  pivot_longer(cols = c(soc_conc_ctrl, soc_conc_trt),
+               names_to  = "arm",
+               values_to = "value") %>%
+  mutate(
+    condition   = ifelse(arm == "soc_conc_trt", 1L, 0L),
+    depth_mid_c = depth_mid - depth_mid_mean
+  )
+
+# ── Fit model ─────────────────────────────────────────────────────────────────
+fit_syn <- lmerTest::lmer(
+  value ~ condition * depth_mid_c + (1 | site_id),
+  data = syn_model, REML = TRUE
+)
+
+# ── Extract results ───────────────────────────────────────────────────────────
+coef_mat <- summary(fit_syn)$coefficients
+
+cf     <- coef_mat["condition", ]
+cf_int <- coef_mat["condition:depth_mid_c", ]
+
+t_crit   <- qt(0.975, df = cf["df"])
+t_crit_i <- qt(0.975, df = cf_int["df"])
+
+results_syn <- tibble(
+  term         = c("Treatment effect", "Treatment × depth interaction"),
+  estimate     = c(cf["Estimate"],     cf_int["Estimate"]),
+  se           = c(cf["Std. Error"],   cf_int["Std. Error"]),
+  lo           = c(cf["Estimate"] - t_crit   * cf["Std. Error"],
+                   cf_int["Estimate"] - t_crit_i * cf_int["Std. Error"]),
+  hi           = c(cf["Estimate"] + t_crit   * cf["Std. Error"],
+                   cf_int["Estimate"] + t_crit_i * cf_int["Std. Error"]),
+  pval         = c(cf["Pr(>|t|)"],    cf_int["Pr(>|t|)"])
+)
+
+print(results_syn)
+summary(fit_syn)
+
+
+
+#this model is wrong because I know there is an interaction effect, just a non-linear one. 
+#This is actually a powerful illustration for the paper — it shows that pooling across depths with a linear depth term can completely obscure real, zone-specific treatment effects. It argues for either modeling zones separately or restricting the analysis to the depth of interest, rather than throwing all increments into one model with a linear depth covariate."- Claude (and I agree)
+
+
+
+```
+
+
+
+#archive
+#PART X: Lord's paradox
+```{r ancova_no_interaction}
+
+set.seed(42)
+n_per_group <- 20
+
+# ── Generate synthetic data ───────────────────────────────────────────────────
+lord_data <- bind_rows(
+  tibble(
+    site_id = paste0("A_", 1:n_per_group),
+    group   = "High baseline\n(Mollisol-like)",
+    ctrl    = rnorm(n_per_group, mean = 25, sd = 2.5)
+  ),
+  tibble(
+    site_id = paste0("B_", 1:n_per_group),
+    group   = "Low baseline\n(Ultisol-like)",
+    ctrl    = rnorm(n_per_group, mean = 10, sd = 2.5)
+  )
+) %>%
+  group_by(group) %>%
+  mutate(
+    group_mean = mean(ctrl),
+    #trt        = ctrl + 3 - 0.1 * (ctrl - group_mean),
+    trt        = ctrl + 3,
+    lrr        = log(trt / ctrl)
+  ) %>%
+  ungroup()
+
+# ── Long format for modeling ──────────────────────────────────────────────────
+lord_long <- lord_data %>%
+  pivot_longer(cols = c(ctrl, trt),
+               names_to  = "arm",
+               values_to = "value") %>%
+  mutate(condition = ifelse(arm == "trt", 1L, 0L)) %>%
+  left_join(lord_data %>% dplyr::select(site_id, baseline_SOC = ctrl),
+            by = "site_id")
+
+# ── Model A: no baseline adjustment ──────────────────────────────────────────
+fit_A <- lmerTest::lmer(
+  value ~ condition * group + (1 | site_id),
+  data = lord_long, REML = TRUE
+)
+
+# ── Model B: with baseline SOC as covariate ───────────────────────────────────
+fit_B <- lmerTest::lmer(
+  value ~ condition * group + baseline_SOC + (1 | site_id),
+  data = lord_long, REML = TRUE
+)
+
+summary(fit_A)
+summary(fit_B)
+
+# ── Panel A: raw data + Model A coefficients ──────────────────────────────────
+pA <- ggplot(lord_data,
+             aes(x = group, color = group)) +
+  geom_point(aes(y = ctrl, shape = "Control"),
+             position = position_jitter(width = 0.05), size = 2, alpha = 0.6) +
+  geom_point(aes(y = trt, shape = "Treatment"),
+             position = position_jitter(width = 0.05), size = 2, alpha = 0.6) +
+  scale_shape_manual(values = c("Control" = 1, "Treatment" = 17)) +
+  scale_color_manual(values = c("High baseline\n(Mollisol-like)" = "#0072B2",
+                                "Low baseline\n(Ultisol-like)"   = "#E69F00")) +
+  labs(x = NULL, y = "SOC concentration (g C kg⁻¹)",
+       color = NULL, shape = NULL,
+       title = "A: No baseline adjustment") +
+  theme_bw() +
+  theme(panel.grid.minor  = element_blank(),
+        panel.grid.major  = element_blank(),
+        legend.position   = "bottom")
+
+# ── Panel B: same data, annotate Model B distortion ──────────────────────────
+pB <- pA + labs(title = "B: Baseline SOC as covariate")
+
+plot_grid(pA, pB, ncol = 2)
+
+ggplot(lord_data, aes(ctrl, trt, color = group)) + 
+  geom_point() + 
+  geom_abline(intercept = 0, slope = 1)
+
+#trying a plot
+# Grand mean of baseline — where ANCOVA makes its comparison
+grand_mean_baseline <- mean(lord_data$ctrl)
+
+# Within-group regression of trt on ctrl
+lord_reg <- lord_data %>%
+  group_by(group) %>%
+  summarise(
+    slope     = coef(lm(trt ~ ctrl))[2],
+    intercept = coef(lm(trt ~ ctrl))[1],
+    .groups   = "drop"
+  ) %>%
+  mutate(
+    # predicted trt value at grand mean baseline
+    pred_at_grand_mean = intercept + slope * grand_mean_baseline
+  )
+
+p_lord <- ggplot(lord_data, aes(x = ctrl, y = trt, color = group)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.9) +
+  geom_vline(xintercept = grand_mean_baseline,
+             linetype = "dashed", color = "grey40", linewidth = 0.8) +
+  geom_point(data = lord_reg,
+             aes(x = grand_mean_baseline, y = pred_at_grand_mean),
+             size = 4, shape = 18) +
+  geom_abline(intercept = 0, slope = 1) +
+  scale_color_manual(values = c("High baseline\n(Mollisol-like)" = "#0072B2",
+                                "Low baseline\n(Ultisol-like)"   = "#E69F00")) +
+  annotate("text", x = grand_mean_baseline + 0.3, y = min(lord_data$trt),
+           label = "Grand mean\nbaseline", hjust = 0, size = 3.5, color = "grey40") +
+  labs(x     = "Baseline SOC — control (g C kg⁻¹)",
+       y     = "Treatment SOC (g C kg⁻¹)",
+       color = NULL) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank(),
+        legend.position  = c(0.25, 0.8),
+        axis.text  = element_text(size = 11),
+        axis.title = element_text(size = 12))
+
+p_lord
+
+
+```
+
+```{r ancova_w_interaction}
+
+set.seed(42)
+n_per_group <- 20
+
+# ── Generate synthetic data ───────────────────────────────────────────────────
+lord_data <- bind_rows(
+  tibble(
+    site_id = paste0("A_", 1:n_per_group),
+    group   = "High baseline\n(Mollisol-like)",
+    ctrl    = rnorm(n_per_group, mean = 25, sd = 2.5)
+  ),
+  tibble(
+    site_id = paste0("B_", 1:n_per_group),
+    group   = "Low baseline\n(Ultisol-like)",
+    ctrl    = rnorm(n_per_group, mean = 10, sd = 2.5)
+  )
+) %>%
+  group_by(group) %>%
+  mutate(
+    group_mean = mean(ctrl),
+    trt        = ctrl + 3 - 0.1 * (ctrl - group_mean),#'instead of'artefact' goes away using global mean, 17.5
+    #trt        = ctrl + 3,
+    lrr        = log(trt / ctrl)
+  ) %>%
+  ungroup()
+
+# ── Long format for modeling ──────────────────────────────────────────────────
+lord_long <- lord_data %>%
+  pivot_longer(cols = c(ctrl, trt),
+               names_to  = "arm",
+               values_to = "value") %>%
+  mutate(condition = ifelse(arm == "trt", 1L, 0L)) %>%
+  left_join(lord_data %>% dplyr::select(site_id, baseline_SOC = ctrl),
+            by = "site_id")
+
+# ── Model A: no baseline adjustment ──────────────────────────────────────────
+fit_A <- lmerTest::lmer(
+  value ~ condition * group + (1 | site_id),
+  data = lord_long, REML = TRUE
+)
+
+# ── Model B: with baseline SOC as covariate ───────────────────────────────────
+fit_B <- lmerTest::lmer(
+  value ~ condition * group + baseline_SOC + (1 | site_id),
+  data = lord_long, REML = TRUE
+)
+
+summary(fit_A)
+summary(fit_B)
+
+# ── Panel A: raw data + Model A coefficients ──────────────────────────────────
+pA <- ggplot(lord_data,
+             aes(x = group, color = group)) +
+  geom_point(aes(y = ctrl, shape = "Control"),
+             position = position_jitter(width = 0.05), size = 2, alpha = 0.6) +
+  geom_point(aes(y = trt, shape = "Treatment"),
+             position = position_jitter(width = 0.05), size = 2, alpha = 0.6) +
+  scale_shape_manual(values = c("Control" = 1, "Treatment" = 17)) +
+  scale_color_manual(values = c("High baseline\n(Mollisol-like)" = "#0072B2",
+                                "Low baseline\n(Ultisol-like)"   = "#E69F00")) +
+  labs(x = NULL, y = "SOC concentration (g C kg⁻¹)",
+       color = NULL, shape = NULL,
+       title = "A: No baseline adjustment") +
+  theme_bw() +
+  theme(panel.grid.minor  = element_blank(),
+        panel.grid.major  = element_blank(),
+        legend.position   = "bottom")
+
+# ── Panel B: same data, annotate Model B distortion ──────────────────────────
+pB <- pA + labs(title = "B: Baseline SOC as covariate")
+
+plot_grid(pA, pB, ncol = 2)
+
+ggplot(lord_data, aes(ctrl, trt, color = group)) + 
+  geom_point() + 
+  geom_abline(intercept = 0, slope = 1)
+
+#trying a plot
+# Grand mean of baseline — where ANCOVA makes its comparison
+grand_mean_baseline <- mean(lord_data$ctrl)
+
+# Within-group regression of trt on ctrl
+lord_reg <- lord_data %>%
+  group_by(group) %>%
+  summarise(
+    slope     = coef(lm(trt ~ ctrl))[2],
+    intercept = coef(lm(trt ~ ctrl))[1],
+    .groups   = "drop"
+  ) %>%
+  mutate(
+    # predicted trt value at grand mean baseline
+    pred_at_grand_mean = intercept + slope * grand_mean_baseline
+  )
+
+p_lord <- ggplot(lord_data, aes(x = ctrl, y = trt, color = group)) +
+  geom_point(size = 2, alpha = 0.6) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 0.9) +
+  geom_vline(xintercept = grand_mean_baseline,
+             linetype = "dashed", color = "grey40", linewidth = 0.8) +
+  geom_point(data = lord_reg,
+             aes(x = grand_mean_baseline, y = pred_at_grand_mean),
+             size = 4, shape = 18) +
+  geom_abline(intercept = 0, slope = 1) +
+  scale_color_manual(values = c("High baseline\n(Mollisol-like)" = "#0072B2",
+                                "Low baseline\n(Ultisol-like)"   = "#E69F00")) +
+  annotate("text", x = grand_mean_baseline + 0.3, y = min(lord_data$trt),
+           label = "Grand mean\nbaseline", hjust = 0, size = 3.5, color = "grey40") +
+  labs(x     = "Baseline SOC — control (g C kg⁻¹)",
+       y     = "Treatment SOC (g C kg⁻¹)",
+       color = NULL) +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank(),
+        legend.position  = c(0.25, 0.8),
+        axis.text  = element_text(size = 11),
+        axis.title = element_text(size = 12))
+
+p_lord
+
+
+```
+
