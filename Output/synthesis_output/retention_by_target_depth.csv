@@ -1,0 +1,67 @@
+R,source,rule,share
+5,Rocci profiles only,exact boundary at R,0.11707317073170732
+5,Rocci profiles only,boundary within tol.,0.14146341463414636
+5,Rocci profiles only,reaches R (prorate),1
+10,Rocci profiles only,exact boundary at R,0.5170731707317073
+10,Rocci profiles only,boundary within tol.,0.6146341463414635
+10,Rocci profiles only,reaches R (prorate),0.8682926829268294
+15,Rocci profiles only,exact boundary at R,0.16097560975609757
+15,Rocci profiles only,boundary within tol.,0.1902439024390244
+15,Rocci profiles only,reaches R (prorate),0.3853658536585367
+20,Rocci profiles only,exact boundary at R,0.12195121951219512
+20,Rocci profiles only,boundary within tol.,0.31219512195121957
+20,Rocci profiles only,reaches R (prorate),0.27804878048780496
+25,Rocci profiles only,exact boundary at R,0.024390243902439025
+25,Rocci profiles only,boundary within tol.,0.24390243902439027
+25,Rocci profiles only,reaches R (prorate),0.18536585365853658
+30,Rocci profiles only,exact boundary at R,0.11707317073170731
+30,Rocci profiles only,boundary within tol.,0.14146341463414636
+30,Rocci profiles only,reaches R (prorate),0.16585365853658535
+40,Rocci profiles only,exact boundary at R,0.01951219512195122
+40,Rocci profiles only,boundary within tol.,0.16585365853658535
+40,Rocci profiles only,reaches R (prorate),0.06829268292682927
+50,Rocci profiles only,exact boundary at R,0.02926829268292683
+50,Rocci profiles only,boundary within tol.,0.06829268292682927
+50,Rocci profiles only,reaches R (prorate),0.04878048780487805
+60,Rocci profiles only,exact boundary at R,0.01951219512195122
+60,Rocci profiles only,boundary within tol.,0.05853658536585366
+60,Rocci profiles only,reaches R (prorate),0.024390243902439025
+75,Rocci profiles only,exact boundary at R,0
+75,Rocci profiles only,boundary within tol.,0.01951219512195122
+75,Rocci profiles only,reaches R (prorate),0.024390243902439025
+100,Rocci profiles only,exact boundary at R,0.014634146341463414
+100,Rocci profiles only,boundary within tol.,0.024390243902439025
+100,Rocci profiles only,reaches R (prorate),0.024390243902439025
+5,Toy library (Rocci + literature),exact boundary at R,0.11905487804878045
+5,Toy library (Rocci + literature),boundary within tol.,0.13734756097560974
+5,Toy library (Rocci + literature),reaches R (prorate),1
+10,Toy library (Rocci + literature),exact boundary at R,0.4971798780487805
+10,Toy library (Rocci + literature),boundary within tol.,0.5703506097560976
+10,Toy library (Rocci + literature),reaches R (prorate),0.901219512195122
+15,Toy library (Rocci + literature),exact boundary at R,0.16760670731707314
+15,Toy library (Rocci + literature),boundary within tol.,0.18955792682926825
+15,Toy library (Rocci + literature),reaches R (prorate),0.5233993902439025
+20,Toy library (Rocci + literature),exact boundary at R,0.1852134146341463
+20,Toy library (Rocci + literature),boundary within tol.,0.3903963414634146
+20,Toy library (Rocci + literature),reaches R (prorate),0.42728658536585373
+25,Toy library (Rocci + literature),exact boundary at R,0.033917682926829264
+25,Toy library (Rocci + literature),boundary within tol.,0.40167682926829273
+25,Toy library (Rocci + literature),reaches R (prorate),0.31089939024390245
+30,Toy library (Rocci + literature),exact boundary at R,0.21280487804878045
+30,Toy library (Rocci + literature),boundary within tol.,0.2467225609756097
+30,Toy library (Rocci + literature),reaches R (prorate),0.296265243902439
+40,Toy library (Rocci + literature),exact boundary at R,0.0458841463414634
+40,Toy library (Rocci + literature),boundary within tol.,0.296265243902439
+40,Toy library (Rocci + literature),reaches R (prorate),0.1605945121951219
+50,Toy library (Rocci + literature),exact boundary at R,0.053201219512195114
+50,Toy library (Rocci + literature),boundary within tol.,0.1449695121951219
+50,Toy library (Rocci + literature),reaches R (prorate),0.14596036585365849
+60,Toy library (Rocci + literature),exact boundary at R,0.07713414634146339
+60,Toy library (Rocci + literature),boundary within tol.,0.1376524390243902
+60,Toy library (Rocci + literature),reaches R (prorate),0.12766768292682923
+75,Toy library (Rocci + literature),exact boundary at R,0.015624999999999997
+75,Toy library (Rocci + literature),boundary within tol.,0.09275914634146339
+75,Toy library (Rocci + literature),reaches R (prorate),0.12766768292682923
+100,Toy library (Rocci + literature),exact boundary at R,0.12035060975609754
+100,Toy library (Rocci + literature),boundary within tol.,0.12766768292682923
+100,Toy library (Rocci + literature),reaches R (prorate),0.12766768292682923

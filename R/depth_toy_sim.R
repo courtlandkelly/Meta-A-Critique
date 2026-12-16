@@ -25,8 +25,11 @@ suppressPackageStartupMessages({
   library(dplyr); library(tidyr); library(purrr); library(readr); library(ggplot2)
 })
 
-rocci_path <- "Data/Roccietal_GC-SOM-MA_data.csv"
-out_dir    <- "Output/depth_simulation"
+args       <- commandArgs(trailingOnly = TRUE)
+# (if another script that source()s this one has already set these, they are respected)
+if (!exists("rocci_path")) rocci_path <- if (length(args) >= 1) args[1] else "Roccietal_GC-SOM-MA_data.csv"
+if (!exists("out_dir"))    out_dir    <- if (length(args) >= 2) args[2] else "toy_depth_output"
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
 # -----------------------------------------------------------------------------
 # 0. SETTINGS  (everything you are likely to want to change lives here)
@@ -54,12 +57,12 @@ cfg <- list(
   bd_trt_frac   = 0,       # fractional change in BD under treatment at the surface (0 = none)
   bd_report_cv  = 0.05,    # noise on the BD "reported" with each increment
 
-  # --- treatment effect: effect(z) = amplitude * shape(z) ---
-  effect_mode   = "additive",  # "multiplicative": amplitude is a ln response ratio
-                                      # "additive":       amplitude is a change in g C / kg
+  # --- treatment effect: effect(z) = amp * shape(z) ---
+  effect_mode   = "multiplicative",  # "multiplicative": amp is a ln response ratio
+                                      # "additive":       amp is a change in g C / kg
   effect_shape  = "surface",  # "surface" (decays w/ depth), "uniform", "reversal" (+ at top, - below), "deep"
   effect_zscale = 20,         # cm; e-folding depth for the shapes above
-  effect_mean   = c(multiplicative = 0.10, additive = 1.5),  #amplitude is drawn for a normal distribution centered on effect_mean; m =0.10 ~ 10% increase, additive = 1.5 ~ 1.5 g/kg
+  effect_mean   = c(multiplicative = 0.10, additive = 1.5),
   effect_sd     = c(multiplicative = 0.10, additive = 1.0),  # between-study SD of amp
 
   # --- measurement noise on reported increment means ---
@@ -76,8 +79,13 @@ rocci <- read_csv(rocci_path, show_col_types = FALSE, guess_max = 5000) |>
   mutate(
     depth_bottom = Deep_depth,
     thickness    = Soil_Depth,
-    depth_top    = round(Deep_depth - Soil_Depth, 3)   # round away floating-point noise (e.g. 12.3 - 7.2)
+    depth_top    = round(Deep_depth - Soil_Depth, 3)    # round away floating-point noise (e.g. 12.3 - 7.2)
   ) |>
+  # PROFILE ID: one sampling unit = study ID x experiment x experiment length x site.
+  # ID + Exp_N alone is too coarse (e.g. one study reports 35 sites under one ID/Exp_N), so a
+  # given increment would carry many different control values. Rows come in file order, so
+  # within each ID/Exp_N/Exp_Length/increment the n-th distinct control value is assigned
+  # site index n; the same index at the next increment is taken to be the same site.
   group_by(ID, Exp_N, Exp_Length, depth_top, depth_bottom) |>
   mutate(site_idx = match(Total_cntrl_final, unique(Total_cntrl_final))) |>
   ungroup() |>
@@ -155,13 +163,17 @@ g_shape <- function(z, k, f) f + (1 - f) * exp(-k * z)
 ctrl <- rocci |>
   filter(Response_units == "gC/kg soil", !is.na(depth_top),
          !is.na(Total_cntrl_final), Total_cntrl_final > 0) |>
-  distinct(profile_id, depth_top, depth_bottom, Total_cntrl_final,
-           Total_cntrl_err_final, Total_cntrl_N) |>
+  select(profile_id, depth_top, depth_bottom, Total_cntrl_final,
+         Total_cntrl_err_final, Total_cntrl_N) |>
+  distinct(profile_id, depth_top, depth_bottom, .keep_all = TRUE) |>   # one control value per profile x increment
   mutate(mid = (depth_top + depth_bottom) / 2, logC = log(Total_cntrl_final))
 
 # Joint estimate of decay rate k and floor fraction f from within-profile depth
 # contrasts (profile intercepts are profiled out). Uses only profiles that tile
 # contiguously from the surface and have >= 2 distinct increment midpoints.
+# Check: every profile now has exactly one control value per increment
+stopifnot(!anyDuplicated(ctrl[, c("profile_id", "depth_top", "depth_bottom")]))
+
 fit_decay <- function(dat, f_fixed = NA) {
   multi <- dat |> group_by(profile_id) |> filter(n_distinct(mid) >= 2) |> ungroup()
   sse <- function(k, f) {
@@ -221,24 +233,9 @@ effect_shape_fun <- function(shape, L) {
     deep     = function(z) 1 - exp(-z / L),
     stop("effect_shape must be surface, uniform, reversal or deep"))
 }
-shape_fun <- effect_shape_fun(cfg$effect_shape, cfg$effect_zscale)
-
-# Study-level parameters ------------------------------------------------------
-study_params <- tibble(study_id = seq_len(cfg$n_studies)) |>
-  mutate(
-    C0        = rlnorm(n(), c0_par$meanlog, c0_par$sdlog),                 # surface SOC, g/kg
-    k         = dec$k * exp(rnorm(n(), -cfg$k_cv^2 / 2, cfg$k_cv)),        # decay rate, /cm
-    BD0       = pmin(pmax(rnorm(n(), bd_par$mean, bd_par$sd), cfg$bd_valid[1]), cfg$bd_valid[2]),
-    amp       = rnorm(n(), cfg$effect_mean[[cfg$effect_mode]], cfg$effect_sd[[cfg$effect_mode]]),
-    scheme_id = sample(scheme_lib$scheme_id, n(), replace = TRUE, prob = scheme_lib$weight),
-    n_rep     = sample(n_pool, n(), replace = TRUE),
-    cv        = sample(cv_pool, n(), replace = TRUE)
-  ) |>
-  left_join(select(scheme_lib, scheme_id, scheme_label, n_increments, deepest_reported = deepest),
-            by = "scheme_id")
 
 # Layer-level truth for one study ---------------------------------------------
-build_truth <- function(p) {
+build_truth <- function(p, cfg, shape_fun) {
   z0  <- seq(0, cfg$max_depth - 1); z1 <- z0 + 1; mid <- z0 + 0.5
   s   <- shape_fun(mid)
   c_ctl <- p$C0 * g_shape(mid, p$k, floor_f)
@@ -251,8 +248,6 @@ build_truth <- function(p) {
          stock_ctl = c_ctl * bd_ctl / 10,    # Mg C / ha per 1 cm layer  (g/kg * g/cm3 * cm / 10)
          stock_trt = c_trt * bd_trt / 10)
 }
-
-truth_all <- study_params |> split(~study_id) |> map_dfr(build_truth)
 
 # -----------------------------------------------------------------------------
 # 4. AGGREGATE TRUTH INTO REPORTED INCREMENTS
@@ -272,7 +267,7 @@ add_noise <- function(true_val, n, cv) {
   true_val * exp(rnorm(length(true_val), -se_log^2 / 2, se_log))
 }
 
-aggregate_study <- function(tr, p, bounds) {
+aggregate_study <- function(tr, p, bounds, cfg) {
   a <- head(bounds, -1); b <- tail(bounds, -1)
   W <- overlap_weights(tr$z_top, tr$z_bot, a, b)
   thick <- rowSums(W)
@@ -295,29 +290,63 @@ aggregate_study <- function(tr, p, bounds) {
                 mean_stock = mean_conc * bd_reported * thickness / 10)   # Mg C / ha
 }
 
-observed <- map_dfr(seq_len(nrow(study_params)), function(i) {
-  p <- study_params[i, ]
-  aggregate_study(filter(truth_all, study_id == p$study_id), p,
-                  scheme_lib$bounds[[which(scheme_lib$scheme_id == p$scheme_id)]])
-}) |>
-  select(study_id, scheme_id, treatment, inc, top, bottom, thickness, n,
-         mean_conc, sd_conc, bd_reported, mean_stock, starts_with("true_"))
+# -----------------------------------------------------------------------------
+# 3-5. ONE FULL SIMULATED DATASET  (callable, so other scripts can replicate it)
+#      simulate_dataset(cfg_run) returns study_params, truth_all (1 cm),
+#      observed (reported increments) and truth_effects (estimands).
+#      Override settings with e.g.  simulate_dataset(modifyList(cfg, list(effect_shape = "uniform")))
+# -----------------------------------------------------------------------------
+simulate_dataset <- function(cfg_run = cfg) {
+  shape_fun <- effect_shape_fun(cfg_run$effect_shape, cfg_run$effect_zscale)
 
-# -----------------------------------------------------------------------------
-# 5. TRUE EFFECTS AT REFERENCE DEPTHS  (the estimands to recover)
-# -----------------------------------------------------------------------------
-truth_effects <- map_dfr(cfg$ref_depths, function(R) {
-  truth_all |> filter(z_bot <= R) |> group_by(study_id) |>
-    summarise(ref_depth = R,
-              stock_ctl = sum(stock_ctl), stock_trt = sum(stock_trt),
-              conc_ctl  = sum(conc_ctl * bd_ctl) / sum(bd_ctl),
-              conc_trt  = sum(conc_trt * bd_trt) / sum(bd_trt), .groups = "drop")
-}) |>
-  mutate(d_stock = stock_trt - stock_ctl,          # Mg C / ha
-         d_conc  = conc_trt - conc_ctl,            # g C / kg soil (mass-weighted)
-         lnRR    = log(conc_trt / conc_ctl)) |>
-  left_join(select(study_params, study_id, scheme_label, n_increments, deepest_reported), by = "study_id") |>
-  mutate(covers_ref = deepest_reported >= ref_depth)
+  study_params <- tibble(study_id = seq_len(cfg_run$n_studies)) |>
+    mutate(
+      C0        = rlnorm(n(), c0_par$meanlog, c0_par$sdlog),                     # surface SOC, g/kg
+      k         = dec$k * exp(rnorm(n(), -cfg_run$k_cv^2 / 2, cfg_run$k_cv)),    # decay rate, /cm
+      BD0       = pmin(pmax(rnorm(n(), bd_par$mean, bd_par$sd), cfg_run$bd_valid[1]), cfg_run$bd_valid[2]),
+      amp       = rnorm(n(), cfg_run$effect_mean[[cfg_run$effect_mode]], cfg_run$effect_sd[[cfg_run$effect_mode]]),
+      scheme_id = sample(scheme_lib$scheme_id, n(), replace = TRUE, prob = scheme_lib$weight),
+      n_rep     = sample(n_pool, n(), replace = TRUE),
+      cv        = sample(cv_pool, n(), replace = TRUE)
+    ) |>
+    left_join(select(scheme_lib, scheme_id, scheme_label, n_increments, deepest_reported = deepest),
+              by = "scheme_id")
+
+  truth_all <- study_params |> split(~study_id) |>
+    map_dfr(build_truth, cfg = cfg_run, shape_fun = shape_fun)
+
+  observed <- map_dfr(seq_len(nrow(study_params)), function(i) {
+    p <- study_params[i, ]
+    aggregate_study(filter(truth_all, study_id == p$study_id), p,
+                    scheme_lib$bounds[[which(scheme_lib$scheme_id == p$scheme_id)]], cfg_run)
+  }) |>
+    select(study_id, scheme_id, treatment, inc, top, bottom, thickness, n,
+           mean_conc, sd_conc, bd_reported, mean_stock, starts_with("true_"))
+
+  # TRUE EFFECTS AT REFERENCE DEPTHS (the estimands to recover)
+  truth_effects <- map_dfr(cfg_run$ref_depths, function(R) {
+    truth_all |> filter(z_bot <= R) |> group_by(study_id) |>
+      summarise(ref_depth = R,
+                stock_ctl = sum(stock_ctl), stock_trt = sum(stock_trt),
+                conc_ctl  = sum(conc_ctl * bd_ctl) / sum(bd_ctl),
+                conc_trt  = sum(conc_trt * bd_trt) / sum(bd_trt), .groups = "drop")
+  }) |>
+    mutate(d_stock = stock_trt - stock_ctl,          # Mg C / ha
+           d_conc  = conc_trt - conc_ctl,            # g C / kg soil (mass-weighted)
+           lnRR    = log(conc_trt / conc_ctl)) |>
+    left_join(select(study_params, study_id, scheme_label, n_increments, deepest_reported), by = "study_id") |>
+    mutate(covers_ref = deepest_reported >= ref_depth)
+
+  list(study_params = study_params, truth_all = truth_all,
+       observed = observed, truth_effects = truth_effects)
+}
+
+# Main run (same RNG stream as before the refactor, so results are unchanged)
+sim           <- simulate_dataset(cfg)
+study_params  <- sim$study_params
+truth_all     <- sim$truth_all
+observed      <- sim$observed
+truth_effects <- sim$truth_effects
 
 cat("\nTrue across-study mean effects by reference depth:\n")
 truth_effects |> group_by(ref_depth) |>

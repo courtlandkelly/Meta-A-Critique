@@ -40,9 +40,9 @@
 suppressPackageStartupMessages({ library(metafor) })
 
 args       <- commandArgs(trailingOnly = TRUE)
-rocci_path <- if (length(args) >= 1) args[1] else "Roccietal_GC-SOM-MA_data.csv"
-base_out   <- if (length(args) >= 2) args[2] else "synthesis_output"
-sim_script <- if (length(args) >= 3) args[3] else "depth_toy_sim.R"
+rocci_path <- if (length(args) >= 1) args[1] else "Data/Roccietal_GC-SOM-MA_data.csv"
+base_out   <- if (length(args) >= 2) args[2] else "Output/synthesis_output"
+sim_script <- if (length(args) >= 3) args[3] else "R/depth_toy_sim.R"
 
 dir.create(base_out, showWarnings = FALSE, recursive = TRUE)
 out_dir <- file.path(base_out, "sim")        # where depth_toy_sim.R writes its outputs
@@ -111,12 +111,18 @@ ret <- bind_rows(
 ) |> pivot_longer(-c(R, source), names_to = "rule", values_to = "share")
 
 cat("\nShare of studies kept by each rule (Rocci profiles only):\n")
-ret |> filter(source == "Rocci profiles only", R %in% c(10, 20, 30, 50, 100)) |>
+retained_table <- ret |> filter(#source == "Rocci profiles only", 
+              R %in% c(10, 20, 30, 50, 100)) |>
   mutate(share = sprintf("%.0f%%", 100 * share)) |> pivot_wider(names_from = rule, values_from = share) |> print()
 
+retained_table <- as.data.frame(retained_table)
+write.csv(retained_table, file = "Output/method_observation_retained.csv")
 # -----------------------------------------------------------------------------
 # 4. ONE DATASET (the one depth_toy_sim.R just made): estimates vs truth
 # -----------------------------------------------------------------------------
+sim <- list(cfg = cfg, scheme_lib = scheme_lib, study_params = study_params,
+            truth = truth_all, observed = observed, truth_effects = truth_effects)
+
 single <- synthesize(sim, syn$target_depths, syn$tol_frac, syn$use_bd) |>
   mutate(method = factor(method, method_levels, method_labels[method_levels]),
          weighting = factor(weighting, names(weight_labels), weight_labels))
@@ -177,6 +183,7 @@ pA <- ggplot(ret, aes(R, 100 * share, colour = rule)) +
   labs(x = "Target depth R (cm)", y = "% of studies kept", colour = NULL,
        title = "How many studies each rule keeps, by target depth") +
   theme_bw() + theme(legend.position = "bottom")
+pA
 ggsave(file.path(base_out, "figA_retention_vs_target_depth.png"), pA, width = 10, height = 4.5, dpi = 150)
 
 # Fig B: estimation error by method, scenario and target depth
