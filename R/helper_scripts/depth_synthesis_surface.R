@@ -42,7 +42,7 @@ suppressPackageStartupMessages({ library(metafor) })
 args       <- commandArgs(trailingOnly = TRUE)
 rocci_path <- if (length(args) >= 1) args[1] else "Data/Roccietal_GC-SOM-MA_data.csv"
 base_out   <- if (length(args) >= 2) args[2] else "Output/synthesis_output"
-sim_script <- if (length(args) >= 3) args[3] else "R/depth_toy_sim.R"
+sim_script <- if (length(args) >= 3) args[3] else "R/helper_scripts/depth_toy_sim.R"
 
 dir.create(base_out, showWarnings = FALSE, recursive = TRUE)
 out_dir <- file.path(base_out, "sim")        # where depth_toy_sim.R writes its outputs
