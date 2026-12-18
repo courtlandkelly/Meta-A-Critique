@@ -2016,6 +2016,7 @@ p_lord
 ```
 
 
+
 #PART XX: Courtland Depth Scripts
 There are initial Claude scripts that needs to be more thoroughly vetted and interpreted
 ```{r depth exploration}
