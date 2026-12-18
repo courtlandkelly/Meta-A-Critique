@@ -2015,3 +2015,19 @@ p_lord
 
 ```
 
+
+#PART XX: Courtland Depth Scripts
+There are initial Claude scripts that needs to be more thoroughly vetted and interpreted
+```{r depth exploration}
+## source scripts that generate the simulated data and looks at results
+#Note to self : need to rename output folders so thtat the names are more intuitive
+
+source("R/helper_scripts/depth_synthesis_surface.R") #writes files to Output/synthesis_output
+
+## Follow up script explores some different models to test treatment effects with depth
+source("R/helper_scripts/depth_profile_test.R") #writes filts to Output/profile_output
+
+## Look at different approaches to absolute units effects size (treatment - control)
+source("R/helper_scripts/soc_depth_methods_abs.R")
+
+```
