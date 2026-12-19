@@ -61,240 +61,30 @@ fig.3
 
 #PART 4: Zhao et al 2025 GCB 
 ```{r zhao_2025_gcb}
+
 source(file.path(script_dir, "04_zhao.R"), print.eval = TRUE)
-```
-
-#PART 5: depth demonstration: can interaction effect in model can accommodate variable depth of stock reports - synthetic data
-```{r synthetic_data_manure_30cm_influence}
-
-set.seed(99)
-n_sites_m <- 20
-doi       <- 30  # depth of influence
-
-# ── Site-level parameters ─────────────────────────────────────────────────────
-site_params_m <- tibble(
-  site_id    = paste0("site_", 1:n_sites_m),
-  a          = rnorm(n_sites_m, mean = 25,    sd = 5),
-  b          = rnorm(n_sites_m, mean = 0.035, sd = 0.005),
-  eps_effect = rnorm(n_sites_m, mean = 0,     sd = 0.5)
-)
-
-# ── Build 1 cm resolved dataset ───────────────────────────────────────────────
-syn_manure <- crossing(site_params_m, depth_cm = 1:40) %>%
-  mutate(
-    soc_conc_ctrl  = a * exp(-b * depth_cm),
-    bd             = 1.2 + 0.004 * depth_cm,
-    trt_effect     = ifelse(depth_cm <= doi, 3.0 + eps_effect, 0),
-    soc_conc_trt   = soc_conc_ctrl + trt_effect,
-    soc_stock_ctrl = soc_conc_ctrl * bd * 0.01,
-    soc_stock_trt  = soc_conc_trt  * bd * 0.01
-  )
-
-# ── Helper: aggregate to cumulative stock at a given bottom depth ─────────────
-agg_to_depth <- function(dat, bot_depths) {
-  dat %>%
-    left_join(bot_depths, by = "site_id") %>%
-    filter(depth_cm <= bot_depth) %>%
-    group_by(site_id, bot_depth) %>%
-    summarise(
-      stock_ctrl = sum(soc_stock_ctrl),
-      stock_trt  = sum(soc_stock_trt),
-      .groups    = "drop"
-    ) %>%
-    mutate(bot_depth_c = bot_depth - mean(bot_depth))
-}
-
-# ── Scenario A: all bottom depths < 30 cm (multiples of 5, 10–25 cm) ─────────
-set.seed(101)
-bot_A <- tibble(
-  site_id   = site_params_m$site_id,
-  bot_depth = sample(seq(10, 25, by = 5), n_sites_m, replace = TRUE)
-)
-
-# ── Scenario B: all bottom depths ≥ 30 cm (multiples of 5, 30–40 cm) ─────────
-set.seed(102)
-bot_B <- tibble(
-  site_id   = site_params_m$site_id,
-  bot_depth = sample(seq(30, 40, by = 5), n_sites_m, replace = TRUE)
-)
-
-agg_A <- agg_to_depth(syn_manure, bot_A)
-agg_B <- agg_to_depth(syn_manure, bot_B)
-
-# ── Long format ───────────────────────────────────────────────────────────────
-long_A <- agg_A %>%
-  pivot_longer(cols = c(stock_ctrl, stock_trt),
-               names_to = "arm", values_to = "stock") %>%
-  mutate(condition = ifelse(arm == "stock_trt", 1L, 0L))
-
-long_B <- agg_B %>%
-  pivot_longer(cols = c(stock_ctrl, stock_trt),
-               names_to = "arm", values_to = "stock") %>%
-  mutate(condition = ifelse(arm == "stock_trt", 1L, 0L))
-
-# ── Models ────────────────────────────────────────────────────────────────────
-fit_A <- lmerTest::lmer(stock ~ condition * bot_depth_c + (1 | site_id),
-                        data = long_A, REML = TRUE)
-
-fit_B <- lmerTest::lmer(stock ~ condition * bot_depth_c + (1 | site_id),
-                        data = long_B, REML = TRUE)
-
-summary(fit_A)
-summary(fit_B)
-
-library(emmeans)
-emmeans(fit_A, pairwise ~ condition)
-emmeans(fit_B, pairwise ~ condition)
 
 ```
 
-```{r visualize}
+#PART 5: toy data generated from Rocci et al.
+```{r toy_data}
 
-# ── Panel 1: SOC concentration profiles (undegraded) ─────────────────────────
-syn_manure_mean <- syn_manure %>%
-  group_by(depth_cm) %>%
-  summarise(
-    ctrl_mean = mean(soc_conc_ctrl),
-    trt_mean  = mean(soc_conc_trt),
-    .groups   = "drop"
-  )
+source(file.path(script_dir, "05_toy_data.R"))
 
-p1 <- ggplot() +
-  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0, ymax = 30,
-           fill = "grey85", alpha = 0.5) +
-  # Individual site lines (thin, transparent)
-  geom_path(data = syn_manure,
-            aes(x = soc_conc_ctrl, y = depth_cm, group = site_id),
-            color = "#56B4E9", alpha = 0.25, linewidth = 0.35) +
-  geom_path(data = syn_manure,
-            aes(x = soc_conc_trt, y = depth_cm, group = site_id),
-            color = "#E69F00", alpha = 0.25, linewidth = 0.35) +
-  # Mean lines
-  geom_path(data = syn_manure_mean,
-            aes(x = ctrl_mean, y = depth_cm, color = "Control"), linewidth = 1.0) +
-  geom_path(data = syn_manure_mean,
-            aes(x = trt_mean,  y = depth_cm, color = "Manure"),  linewidth = 1.0) +
-  geom_hline(yintercept = 30, linetype = "dashed", color = "grey40", linewidth = 0.7) +
-  annotate("text", x = Inf, y = 31,
-           label = "Depth of influence", hjust = 1, vjust = 0,
-           size = 3, color = "grey40") +
-  scale_y_reverse(name = "Soil depth (cm)",
-                  limits = c(42, 0), breaks = seq(0, 40, by = 10)) +
-  scale_x_continuous(name = expression("SOC concentration (g C kg soil"^{-1}*")")) +
-  scale_color_manual(values = c("Control" = "#56B4E9", "Manure" = "#E69F00")) +
-  labs(color = NULL) +
-  theme_bw() +
-  theme(panel.grid = element_blank(),
-        legend.position = c(0.72, 0.25),
-        axis.title = element_text(size = 11),
-        axis.text  = element_text(size = 10))
+```
 
-# ── Panel 2: Sampling bottom depths by scenario ───────────────────────────────
-bot_scenarios <- bind_rows(
-  bot_A %>% mutate(scenario = "A: Shallow\n(< 30 cm)"),
-  bot_B %>% mutate(scenario = "B: Deep\n(≥ 30 cm)")
-) %>%
-  mutate(scenario = factor(scenario,
-                           levels = c("A: Shallow\n(< 30 cm)", "B: Deep\n(≥ 30 cm)")))
+#PART 6: mean difference vs. mixed model - toy data, 0-10 cm
+```{r md_vs_arm_data}
 
-p2 <- ggplot(bot_scenarios, aes(x = scenario, y = bot_depth, color = scenario)) +
-  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0, ymax = 30,
-           fill = "grey85", alpha = 0.5) +
-  geom_hline(yintercept = 30, linetype = "dashed", color = "grey40", linewidth = 0.7) +
-  geom_jitter(width = 0.12, height = 0, size = 2.5, alpha = 0.85) +
-  annotate("text", x = 2.45, y = 31,
-           label = "Depth of influence", hjust = 1, vjust = 0,
-           size = 3, color = "grey40") +
-  scale_y_reverse(name = "Sampling bottom depth (cm)",
-                  limits = c(42, 0), breaks = seq(0, 40, by = 10)) +
-  scale_color_manual(values = c("A: Shallow\n(< 30 cm)" = "#E69F00",
-                                "B: Deep\n(≥ 30 cm)"   = "#0072B2")) +
-  labs(x = NULL) +
-  theme_bw() +
-  theme(panel.grid = element_blank(),
-        legend.position = "none",
-        axis.title = element_text(size = 11),
-        axis.text  = element_text(size = 10))
+source(file.path(script_dir, "06_md_vs_arm_data.R"))
+source(file.path(script_dir, "06_md_vs_arm_fig.R"), print.eval = TRUE)
 
-# ── Panel 3: Model coefficients ───────────────────────────────────────────────
-extract_coefs <- function(fit, scenario_label) {
-  s       <- summary(fit)$coefficients
-  coef_df <- as.data.frame(s) %>%
-    rownames_to_column("term") %>%
-    filter(term %in% c("condition", "condition:bot_depth_c")) %>%
-    mutate(
-      scenario  = scenario_label,
-      conf.low  = Estimate - qt(0.975, df) * `Std. Error`,
-      conf.high = Estimate + qt(0.975, df) * `Std. Error`,
-      term_label = recode(term,
-        "condition"             = "Treatment\neffect",
-        "condition:bot_depth_c" = "Treatment ×\nDepth"
-      ),
-      term_label = factor(term_label,
-                          levels = c("Treatment ×\nDepth", "Treatment\neffect"))
-    )
-}
-
-coef_df <- bind_rows(
-  extract_coefs(fit_A, "A: Shallow"),
-  extract_coefs(fit_B, "B: Deep")
-) %>%
-  mutate(scenario = factor(scenario, levels = c("A: Shallow", "B: Deep")))
-
-p3 <- ggplot(coef_df,
-             aes(x = Estimate, y = term_label,
-                 color = scenario, shape = scenario)) +
-  geom_vline(xintercept = 0, linetype = "dashed", color = "grey40", linewidth = 0.7) +
-  geom_point(size = 3.5, position = position_dodge(width = 0.5)) +
-  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high),
-                 height = 0.2, linewidth = 0.8,
-                 position = position_dodge(width = 0.5)) +
-  scale_color_manual(values = c("A: Shallow" = "#E69F00", "B: Deep" = "#0072B2")) +
-  scale_shape_manual(values = c("A: Shallow" = 16, "B: Deep" = 17)) +
-  labs(x = "Coefficient estimate (SOC stock, cumulative)",
-       y = NULL, color = NULL, shape = NULL) +
-  theme_bw() +
-  theme(panel.grid = element_blank(),
-        legend.position = "bottom",
-        axis.title = element_text(size = 11),
-        axis.text  = element_text(size = 10))
-
-# ── Assemble ──────────────────────────────────────────────────────────────────
-fig_manure <- plot_grid(p1, p2, p3,
-                        nrow   = 1,
-                        labels = c("A", "B", "C"),
-                        label_size = 12,
-                        rel_widths = c(1.1, 0.75, 1.0))
-
-fig_manure
-
-ggsave(file.path(fig_main, "fig_manure_scenarios.tiff"),
-       plot = fig_manure, width = 13, height = 5, dpi = 600)
-
-#what was true effect of manure?
-
-true_effects <- syn_manure %>%
-  filter(depth_cm <= 15) %>%                        # depth of influence only
-  group_by(site_id) %>%
-  summarise(
-    stock_ctrl  = sum(soc_stock_ctrl),
-    stock_trt   = sum(soc_stock_trt),
-    true_effect = sum(soc_stock_trt - soc_stock_ctrl),
-    .groups     = "drop"
-  )
+```
 
 
-
-
-# Summary across sites
-true_effects %>%
-  summarise(
-    mean_effect = mean(true_effect),
-    sd_effect   = sd(true_effect),
-    min_effect  = min(true_effect),
-    max_effect  = max(true_effect)
-  )
-
+#PART 7: subgroup analysis - toy data, 0-10 cm
+```{r subgroups}
+source(file.path(script_dir, "07_subgroups.R"), print.eval = TRUE)
 ```
 
 
@@ -862,6 +652,238 @@ p_lord
 
 ```
 
+#PART X: depth demonstration: can interaction effect in model can accommodate variable depth of stock reports - synthetic data
+```{r synthetic_data_manure_30cm_influence}
+
+set.seed(99)
+n_sites_m <- 20
+doi       <- 30  # depth of influence
+
+# ── Site-level parameters ─────────────────────────────────────────────────────
+site_params_m <- tibble(
+  site_id    = paste0("site_", 1:n_sites_m),
+  a          = rnorm(n_sites_m, mean = 25,    sd = 5),
+  b          = rnorm(n_sites_m, mean = 0.035, sd = 0.005),
+  eps_effect = rnorm(n_sites_m, mean = 0,     sd = 0.5)
+)
+
+# ── Build 1 cm resolved dataset ───────────────────────────────────────────────
+syn_manure <- crossing(site_params_m, depth_cm = 1:40) %>%
+  mutate(
+    soc_conc_ctrl  = a * exp(-b * depth_cm),
+    bd             = 1.2 + 0.004 * depth_cm,
+    trt_effect     = ifelse(depth_cm <= doi, 3.0 + eps_effect, 0),
+    soc_conc_trt   = soc_conc_ctrl + trt_effect,
+    soc_stock_ctrl = soc_conc_ctrl * bd * 0.01,
+    soc_stock_trt  = soc_conc_trt  * bd * 0.01
+  )
+
+# ── Helper: aggregate to cumulative stock at a given bottom depth ─────────────
+agg_to_depth <- function(dat, bot_depths) {
+  dat %>%
+    left_join(bot_depths, by = "site_id") %>%
+    filter(depth_cm <= bot_depth) %>%
+    group_by(site_id, bot_depth) %>%
+    summarise(
+      stock_ctrl = sum(soc_stock_ctrl),
+      stock_trt  = sum(soc_stock_trt),
+      .groups    = "drop"
+    ) %>%
+    mutate(bot_depth_c = bot_depth - mean(bot_depth))
+}
+
+# ── Scenario A: all bottom depths < 30 cm (multiples of 5, 10–25 cm) ─────────
+set.seed(101)
+bot_A <- tibble(
+  site_id   = site_params_m$site_id,
+  bot_depth = sample(seq(10, 25, by = 5), n_sites_m, replace = TRUE)
+)
+
+# ── Scenario B: all bottom depths ≥ 30 cm (multiples of 5, 30–40 cm) ─────────
+set.seed(102)
+bot_B <- tibble(
+  site_id   = site_params_m$site_id,
+  bot_depth = sample(seq(30, 40, by = 5), n_sites_m, replace = TRUE)
+)
+
+agg_A <- agg_to_depth(syn_manure, bot_A)
+agg_B <- agg_to_depth(syn_manure, bot_B)
+
+# ── Long format ───────────────────────────────────────────────────────────────
+long_A <- agg_A %>%
+  pivot_longer(cols = c(stock_ctrl, stock_trt),
+               names_to = "arm", values_to = "stock") %>%
+  mutate(condition = ifelse(arm == "stock_trt", 1L, 0L))
+
+long_B <- agg_B %>%
+  pivot_longer(cols = c(stock_ctrl, stock_trt),
+               names_to = "arm", values_to = "stock") %>%
+  mutate(condition = ifelse(arm == "stock_trt", 1L, 0L))
+
+# ── Models ────────────────────────────────────────────────────────────────────
+fit_A <- lmerTest::lmer(stock ~ condition * bot_depth_c + (1 | site_id),
+                        data = long_A, REML = TRUE)
+
+fit_B <- lmerTest::lmer(stock ~ condition * bot_depth_c + (1 | site_id),
+                        data = long_B, REML = TRUE)
+
+summary(fit_A)
+summary(fit_B)
+
+library(emmeans)
+emmeans(fit_A, pairwise ~ condition)
+emmeans(fit_B, pairwise ~ condition)
+
+```
+
+```{r visualize}
+
+# ── Panel 1: SOC concentration profiles (undegraded) ─────────────────────────
+syn_manure_mean <- syn_manure %>%
+  group_by(depth_cm) %>%
+  summarise(
+    ctrl_mean = mean(soc_conc_ctrl),
+    trt_mean  = mean(soc_conc_trt),
+    .groups   = "drop"
+  )
+
+p1 <- ggplot() +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0, ymax = 30,
+           fill = "grey85", alpha = 0.5) +
+  # Individual site lines (thin, transparent)
+  geom_path(data = syn_manure,
+            aes(x = soc_conc_ctrl, y = depth_cm, group = site_id),
+            color = "#56B4E9", alpha = 0.25, linewidth = 0.35) +
+  geom_path(data = syn_manure,
+            aes(x = soc_conc_trt, y = depth_cm, group = site_id),
+            color = "#E69F00", alpha = 0.25, linewidth = 0.35) +
+  # Mean lines
+  geom_path(data = syn_manure_mean,
+            aes(x = ctrl_mean, y = depth_cm, color = "Control"), linewidth = 1.0) +
+  geom_path(data = syn_manure_mean,
+            aes(x = trt_mean,  y = depth_cm, color = "Manure"),  linewidth = 1.0) +
+  geom_hline(yintercept = 30, linetype = "dashed", color = "grey40", linewidth = 0.7) +
+  annotate("text", x = Inf, y = 31,
+           label = "Depth of influence", hjust = 1, vjust = 0,
+           size = 3, color = "grey40") +
+  scale_y_reverse(name = "Soil depth (cm)",
+                  limits = c(42, 0), breaks = seq(0, 40, by = 10)) +
+  scale_x_continuous(name = expression("SOC concentration (g C kg soil"^{-1}*")")) +
+  scale_color_manual(values = c("Control" = "#56B4E9", "Manure" = "#E69F00")) +
+  labs(color = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        legend.position = c(0.72, 0.25),
+        axis.title = element_text(size = 11),
+        axis.text  = element_text(size = 10))
+
+# ── Panel 2: Sampling bottom depths by scenario ───────────────────────────────
+bot_scenarios <- bind_rows(
+  bot_A %>% mutate(scenario = "A: Shallow\n(< 30 cm)"),
+  bot_B %>% mutate(scenario = "B: Deep\n(≥ 30 cm)")
+) %>%
+  mutate(scenario = factor(scenario,
+                           levels = c("A: Shallow\n(< 30 cm)", "B: Deep\n(≥ 30 cm)")))
+
+p2 <- ggplot(bot_scenarios, aes(x = scenario, y = bot_depth, color = scenario)) +
+  annotate("rect", xmin = -Inf, xmax = Inf, ymin = 0, ymax = 30,
+           fill = "grey85", alpha = 0.5) +
+  geom_hline(yintercept = 30, linetype = "dashed", color = "grey40", linewidth = 0.7) +
+  geom_jitter(width = 0.12, height = 0, size = 2.5, alpha = 0.85) +
+  annotate("text", x = 2.45, y = 31,
+           label = "Depth of influence", hjust = 1, vjust = 0,
+           size = 3, color = "grey40") +
+  scale_y_reverse(name = "Sampling bottom depth (cm)",
+                  limits = c(42, 0), breaks = seq(0, 40, by = 10)) +
+  scale_color_manual(values = c("A: Shallow\n(< 30 cm)" = "#E69F00",
+                                "B: Deep\n(≥ 30 cm)"   = "#0072B2")) +
+  labs(x = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        legend.position = "none",
+        axis.title = element_text(size = 11),
+        axis.text  = element_text(size = 10))
+
+# ── Panel 3: Model coefficients ───────────────────────────────────────────────
+extract_coefs <- function(fit, scenario_label) {
+  s       <- summary(fit)$coefficients
+  coef_df <- as.data.frame(s) %>%
+    rownames_to_column("term") %>%
+    filter(term %in% c("condition", "condition:bot_depth_c")) %>%
+    mutate(
+      scenario  = scenario_label,
+      conf.low  = Estimate - qt(0.975, df) * `Std. Error`,
+      conf.high = Estimate + qt(0.975, df) * `Std. Error`,
+      term_label = recode(term,
+        "condition"             = "Treatment\neffect",
+        "condition:bot_depth_c" = "Treatment ×\nDepth"
+      ),
+      term_label = factor(term_label,
+                          levels = c("Treatment ×\nDepth", "Treatment\neffect"))
+    )
+}
+
+coef_df <- bind_rows(
+  extract_coefs(fit_A, "A: Shallow"),
+  extract_coefs(fit_B, "B: Deep")
+) %>%
+  mutate(scenario = factor(scenario, levels = c("A: Shallow", "B: Deep")))
+
+p3 <- ggplot(coef_df,
+             aes(x = Estimate, y = term_label,
+                 color = scenario, shape = scenario)) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey40", linewidth = 0.7) +
+  geom_point(size = 3.5, position = position_dodge(width = 0.5)) +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high),
+                 height = 0.2, linewidth = 0.8,
+                 position = position_dodge(width = 0.5)) +
+  scale_color_manual(values = c("A: Shallow" = "#E69F00", "B: Deep" = "#0072B2")) +
+  scale_shape_manual(values = c("A: Shallow" = 16, "B: Deep" = 17)) +
+  labs(x = "Coefficient estimate (SOC stock, cumulative)",
+       y = NULL, color = NULL, shape = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_blank(),
+        legend.position = "bottom",
+        axis.title = element_text(size = 11),
+        axis.text  = element_text(size = 10))
+
+# ── Assemble ──────────────────────────────────────────────────────────────────
+fig_manure <- plot_grid(p1, p2, p3,
+                        nrow   = 1,
+                        labels = c("A", "B", "C"),
+                        label_size = 12,
+                        rel_widths = c(1.1, 0.75, 1.0))
+
+fig_manure
+
+ggsave(file.path(fig_main, "fig_manure_scenarios.tiff"),
+       plot = fig_manure, width = 13, height = 5, dpi = 600)
+
+#what was true effect of manure?
+
+true_effects <- syn_manure %>%
+  filter(depth_cm <= 15) %>%                        # depth of influence only
+  group_by(site_id) %>%
+  summarise(
+    stock_ctrl  = sum(soc_stock_ctrl),
+    stock_trt   = sum(soc_stock_trt),
+    true_effect = sum(soc_stock_trt - soc_stock_ctrl),
+    .groups     = "drop"
+  )
+
+
+
+
+# Summary across sites
+true_effects %>%
+  summarise(
+    mean_effect = mean(true_effect),
+    sd_effect   = sd(true_effect),
+    min_effect  = min(true_effect),
+    max_effect  = max(true_effect)
+  )
+
+```
 
 
 #PART XX: Courtland Depth Scripts
