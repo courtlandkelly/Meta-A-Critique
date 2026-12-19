@@ -144,4 +144,5 @@ fig_syn2 <- plot_grid(
 )
 
 ggsave(file.path(out_02, "fig2_syn.tiff"),
-       plot = fig_syn2, width = 10, height = 3.8, dpi = 600)
+       plot = fig_syn2, width = 10, height = 3.8, dpi = 600,
+       compression = "lzw")

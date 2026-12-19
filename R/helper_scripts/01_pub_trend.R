@@ -63,5 +63,6 @@ ggsave(
   plot   = fig.pub.n,
   width  = 4,
   height = 4,
-  dpi    = 600
+  dpi    = 600,
+  compression = "lzw"
 )
