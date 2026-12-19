@@ -23,22 +23,22 @@ library(grid)
 library(hexbin)
 library(flextable)
 library(tibble)
+library(here)
 
 # ── File paths ────────────────────────────────────────────────────────────────
-base_dir  <- ""
-knitr::opts_knit$set(root.dir = base_dir)
-
-fig_main  <- file.path(base_dir, "figures", "main") #point this somewhere, otherwise ggsaves will error
-fig_supp  <- file.path(base_dir, "figures", "supplemental")
-fig_arch  <- file.path(base_dir, "figures", "archived")
-data_dir  <- file.path(base_dir, "data and code")
+data_dir    <- here("Data")
+script_dir  <- here("R", "helper_scripts")
+output_dir  <- here("Output")
+fig_main    <- here("Output", "figures", "main")
+fig_supp    <- here("Output", "figures", "supplemental")
+dir.create(fig_main, recursive = TRUE, showWarnings = FALSE)
+dir.create(fig_supp, recursive = TRUE, showWarnings = FALSE)
 ```
 
 #PART 1: many meta-analyses 
 ```{r web_of_science}
 
-df.w <- read_excel("soil_meta_web_of_sci.xlsx", 
-    sheet = "combined")
+df.w <- readr::read_csv(file.path(data_dir, "soil_meta_web_of_sci.csv"), show_col_types = FALSE)
 
 #search last updated: 7 September 2026
 df.w <- subset(df.w, publication_years != "2027")
@@ -228,7 +228,7 @@ ggsave(file.path(fig_main, "fig2_syn.tiff"),
 #PART 3: Rocci et al 2021 STOTEN
 ```{r rocci_2021_stoten_data_cleaning}
 
-df.r <- read.csv(file.path(data_dir, "data", "Rocci et al 2021 STOTEN", "Roccietal_GC-SOM-MA_data.csv"))
+df.r <- read.csv(file.path(data_dir, "Roccietal_GC-SOM-MA_data.csv"))
 
 #cleaning up
 df.r <- df.r %>%
@@ -830,7 +830,7 @@ sd(s)
 #PART 4: Zhao et al 2025 GCB 
 ```{r zhao_2025_gcb_re_make_meta_analysis}
 
-df.z <- read_excel(file.path(data_dir, "data", "Zhao et al 2025 GCB 14890131", "Data sources.xlsx"))
+df.z <- readr::read_csv(file.path(data_dir, "Zhao_et_al_2025_data_sources.csv"), show_col_types = FALSE)
 
 colnames(df.z) <- c(
   "id",
